@@ -1,0 +1,1 @@
+# vostro-1550-fan-control
