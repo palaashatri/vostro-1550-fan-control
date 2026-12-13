@@ -19,6 +19,7 @@ $script:IOCTL_EC_WRITE = 0x00222004
 $script:IOCTL_SMM_CALL = 0x00222008
 $script:IOCTL_MMIO_READ  = 0x0022200C
 $script:IOCTL_MMIO_WRITE = 0x00222010
+$script:IOCTL_EC_READ_BLOCK = 0x00222014
 $script:EcHandle = [IntPtr]::Zero
 
 function Open-EcDevice {
@@ -141,14 +142,34 @@ function Set-EcFanState {
     Invoke-EcTxn -Handle $Handle -Cmd 0x2E -Mode 1 | Out-Null
 }
 
+function Read-EcBlock {
+    # Bulk EC read via IOCTL_EC_READ_BLOCK (one roundtrip). Throws on failure.
+    param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][int]$Offset, [Parameter(Mandatory)][int]$Length)
+    $inBuf = New-Object byte[] 4
+    [BitConverter]::GetBytes([uint16]$Offset).CopyTo($inBuf, 0)
+    [BitConverter]::GetBytes([uint16]$Length).CopyTo($inBuf, 2)
+    $outBuf = New-Object byte[] $Length
+    $returned = 0
+    $ok = [EcNative.Kernel32]::DeviceIoControl($Handle, $script:IOCTL_EC_READ_BLOCK, $inBuf, 4, $outBuf, [uint32]$Length, [ref]$returned, [IntPtr]::Zero)
+    if (-not $ok) { throw "EC block read failed (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+    return $outBuf
+}
+
 function Read-EcAll {
     param([Parameter(Mandatory)][IntPtr]$Handle)
-    $values = New-Object int[] 256
-    for ($i = 0; $i -lt 256; $i++) {
-        try { $values[$i] = Read-EcByte -Handle $Handle -Offset ([byte]$i) }
-        catch { $values[$i] = -1 }
+    try {
+        $block = Read-EcBlock -Handle $Handle -Offset 0 -Length 256
+        $values = New-Object int[] 256
+        for ($i = 0; $i -lt 256; $i++) { $values[$i] = $block[$i] }
+        return $values
+    } catch {
+        $values = New-Object int[] 256
+        for ($i = 0; $i -lt 256; $i++) {
+            try { $values[$i] = Read-EcByte -Handle $Handle -Offset ([byte]$i) }
+            catch { $values[$i] = -1 }
+        }
+        return $values
     }
-    return $values
 }
 
 function Get-CpuTemperatureC {

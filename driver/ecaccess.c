@@ -29,6 +29,7 @@
 #define IOCTL_SMM_CALL CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_EC_MMIO_READ  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_EC_MMIO_WRITE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_EC_READ_BLOCK CTL_CODE(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 /* AMI EC MMIO window (value of OememSmiCore global at RVA 0x14370). */
 #define EC_MMIO_BASE_ADDR 0xFE801001ULL
@@ -58,17 +59,18 @@ typedef struct _SMM_CALL_REQUEST {
  * APMC port 0xB2 (AL), stores resulting EAX/EBX/ECX/EDX to OutRegs. */
 VOID SmmTrigger(UINT32 Eax, UINT32 Ebx, UINT32 Ecx, UINT32 Edx, PUINT32 OutRegs);
 
-/* Wait until (status & Mask) == Expected, or timeout (ms). */
+/* Wait until (status & Mask) == Expected, or timeout (ms).
+ * Spin-wait with short stalls: KeDelayExecutionThread(1ms) oversleeps to
+ * ~15-40ms on this system, making each EC byte read cost ~42ms. */
 static NTSTATUS EcWaitStatus(UCHAR Mask, UCHAR Expected, ULONG TimeoutMs)
 {
-    LARGE_INTEGER interval;
-    interval.QuadPart = -10 * 1000; /* 1 ms, relative */
+    ULONG spins = TimeoutMs * 10; /* 100 us per spin */
 
-    while (TimeoutMs-- > 0) {
+    while (spins-- > 0) {
         if ((READ_PORT_UCHAR(EC_CMD_PORT) & Mask) == Expected) {
             return STATUS_SUCCESS;
         }
-        KeDelayExecutionThread(KernelMode, FALSE, &interval);
+        KeStallExecutionProcessor(100);
     }
     return STATUS_IO_TIMEOUT;
 }
@@ -161,6 +163,29 @@ static NTSTATUS EcDeviceControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             status = EcWrite(request->Offset, request->Value);
             if (NT_SUCCESS(status)) {
                 info = sizeof(EC_WRITE_REQUEST);
+            }
+        } else {
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        break;
+
+    case IOCTL_EC_READ_BLOCK:
+        if (buffer != NULL && inputLength >= 4 && outputLength >= 1) {
+            USHORT offset = *(PUSHORT)buffer;
+            USHORT length = *(PUSHORT)((PUCHAR)buffer + 2);
+            if (length > 0 && (ULONG)offset + length <= 256 && outputLength >= length) {
+                ULONG i;
+                NTSTATUS st = STATUS_SUCCESS;
+                for (i = 0; i < length; i++) {
+                    UCHAR v = 0;
+                    st = EcRead((UCHAR)(offset + i), &v);
+                    if (!NT_SUCCESS(st)) break;
+                    ((PUCHAR)buffer)[i] = v;
+                }
+                status = st;
+                info = NT_SUCCESS(st) ? length : 0;
+            } else {
+                status = STATUS_INVALID_PARAMETER;
             }
         } else {
             status = STATUS_BUFFER_TOO_SMALL;

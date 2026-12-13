@@ -470,8 +470,8 @@ $uiTimer.Interval = 2000
 $uiTimer.add_Tick({
     if ($null -eq $script:handle) { return }
 
-    $temp = Get-CpuTemperatureC
-    $lblTemp.Text = "CPU temp (ACPI):  $(if ($null -ne $temp) { "$temp C" } else { 'n/a' })"
+    $temp = $null  # ACPI WMI temp removed from tick (422 ms/call stall); EC temp below is authoritative
+    $lblTemp.Text = 'CPU temp (ACPI):  n/a (see EC below)'
 
     $ecTempC = $null
     if ($null -ne $config.TempOffset) {
@@ -502,10 +502,11 @@ $uiTimer.add_Tick({
         $tray.ShowBalloonTip(3000, 'EC Fan Control', "CPU at $guardTemp C - fan returned to automatic.", [System.Windows.Forms.ToolTipIcon]::Warning)
     }
 
-    # refresh the EC grid only while the dashboard is visible
+    # refresh the EC grid only while the dashboard is visible (bulk read)
     if ($full.Visible) {
+        $dump = Read-EcAll -Handle $script:handle
         for ($i = 0; $i -lt 256; $i++) {
-            try { $v = Read-EcByte -Handle $script:handle -Offset ([byte]$i) } catch { $v = -1 }
+            $v = $dump[$i]
             $r = [math]::Floor($i / 16); $c = $i % 16
             $cell = $grid.Rows[$r].Cells[$c]
             $cell.Value = if ($v -ge 0) { '{0:X2}' -f $v } else { '??' }
