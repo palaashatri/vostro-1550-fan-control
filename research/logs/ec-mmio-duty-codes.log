@@ -1,0 +1,17 @@
+baseline tach=109 temp=71
+disable -> EAX=0
+after-disable: tach=[109,109] temp=63
+applied code128 duty200
+code128 duty200: tach=[109,109,109,109] temp=62
+applied code128 duty100
+code128 duty100: tach=[109,109,109,109] temp=63
+applied code130 duty200
+code130 duty200: tach=[109,109,109,109] temp=64
+applied code131 rpm4750
+code131 rpm4750: tach=[109,109,109,109] temp=57
+applied code131 rpm2500
+code131 rpm2500: tach=[109,109,109,109] temp=61
+enable -> EAX=0
+after-restore: tach=[109,140,140] temp=61
+final tach=140 temp=61
+DONE

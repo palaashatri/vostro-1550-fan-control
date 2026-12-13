@@ -262,7 +262,12 @@ duty 0; the direct sequence latches correctly and persists. The tray
 app's `ecmmio` backend uses exactly this, snapping the 0–100 slider to
 the four states, with the 85 °C EC-temp guard restoring auto.
 **Fan speed can be overridden from the OS on this machine** — at
-fan-profile granularity (off/slow/mid/high), not continuous duty. The tray app therefore remains a
+fan-profile granularity (off/slow/mid/high), not continuous duty.
+Level codes 128/130/131 (direct-duty/RPM forms in the EC wrapper) latch
+max fan regardless of the value byte, and the EC firmware computes its
+auto duty from internal ROM thermal tables (CR16/EC firmware RE in
+`research/report-ec-fw.txt`, `report-ec-tables.txt`); no continuous
+host duty path was found despite exhaustive probing. The tray app therefore remains a
 monitor (EC temperature, tach, live EC grid) with the slider disabled
 by design. `DellSmi.ps1` retains the libsmbios-token implementation
 (with the bounds-check guard) for other BIOSes that do implement

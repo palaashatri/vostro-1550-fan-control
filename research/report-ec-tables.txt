@@ -1,0 +1,590 @@
+Dell Vostro 1550 EC firmware - fan thermal tables decode (cand+0x150F8..0x15670+)
+==================================================================================
+Method: READ-ONLY static file analysis only. No drivers/SMI/EC writes/hardware execution.
+Binary: C:\Users\dellwithit\Documents\Default Project\ec-fan-control\research\ec-candidate.bin
+Size 196608 B (0x30000); SHA256 whole file 5ed70516e6e709c8eac796629534f0e28450d950a56a8ede9bbbf2aa33d69077
+SHA256 cand[0:0x20000] (EC flash image) 136a3cdf72edfea254d301931cf52223f18fd3880d5a7c06787206623ef6a5ca
+Prior report read first: research/report-ec-fw.txt (Insyde KBC CORE/OEM, payload
+cand+0x100..0x16805, EC flash cand+0..0x20000, $TAG sector cand+0x20000..0x30000).
+Live points used (parent + research/logs/ec-coldhunt.log, auto mode):
+  temp EC-RAM 0xA8 = 60-84 C observed (61 idle, 65 cooled, 78 hot in cold-hunt log)
+  tach EC-RAM 0x94/0x95 period counters: ~102 fast/max (~4300-4760 RPM per parent),
+    122/113 idle, 140/143 slowest-cooled, 255 stopped
+  duty mirror EC-RAM 0xAE = 13-31 observed, scales with temp (parent); cold-hunt:
+    (T=61,AE=15,tach94=122), (T=65,AE=23,tach94=140), (T=78,AE=26,tach94=102)
+  other temps in cold-hunt: 0xA9 52hot/46cold, 0xAA 38/37, 0xAC 58/55
+
+KEY CORRECTIONS TO PRIOR REPORT (verified below):
+ * Register-init pairs start at cand+0x150FC, not 0x150F8 (150F8..150FB = '67'+00 00,
+   tail of version string '2667').
+ * cand+0x15328 'rising 512,1540,2568,3340,382,1283,2311,3083' is NOT a u16 curve:
+   it is a 17-byte BYTE array at 0x1538C misread as u16-LE (see Sec.5).
+ * cand+0x15510 records are triangular R0..R7 (sizes 16,24,32,40,48,56,64,72 B,
+   total 352 B to 0x15670), prefix (1250,0) count AND suffix (250,300) count both grow.
+ * Subsystem-A u16 groups are separated by a 4x u16-zero gap at 0x152AC and 0x15316
+   (subgroup boundaries), not single zeros everywhere. Extra structures omitted
+   previously: 18-byte records at 0x1539E, byte map at 0x1545C (20 B).
+
+================================================================================
+1. REGISTER-INIT PAIRS cand+0x150FC..0x15153 (preceding context, exact)
+================================================================================
+Hex (note '2667' string tail at 150F0-150FB, pairs start 150FC):
+150E0: 4F 45 4D 20 00 30 2E 30 32 2E 30 31 00 30 33 2F  OEM .0.02.01.03/
+150F0: 31 31 2F 30 33 00 32 36 36 37 00 00 07 05 30 01  11/03.2667....0.
+15100: 07 06 30 01 07 11 70 00 30 01 07 12 70 00 60 00  ..0...p.0...p.`.
+15110: 61 68 62 00 63 6C 30 01 07 17 70 00 60 00 61 6A  ahb.cl0...p.`.aj
+15120: 62 00 63 6E 30 01 07 0F 60 12 61 00 F1 0B F0 E9  b.cn0...`.a.....
+15130: F8 00 F9 00 FA 80 FB FE F4 00 F5 10 F6 80 F7 FE  ................
+15140: 30 01 07 1D 60 12 61 80 F4 00 F5 20 F6 80 F7 FE  0...`.a.... ....
+15150: 30 01 00 00 41 01 41 01 41 01 41 01 41 01 41 01  0...A.A.A.A.A.A.
+
+Decoded as byte pairs (reg,val), grouped by (07,channel) headers:
+  0 @150FC (07,05)
+  1 @150FE (30,01)
+  2 @15100 (07,06)
+  3 @15102 (30,01)
+  4 @15104 (07,11)
+  5 @15106 (70,00)
+  6 @15108 (30,01)
+  7 @1510A (07,12)
+  8 @1510C (70,00)
+  9 @1510E (60,00)
+ 10 @15110 (61,68)
+ 11 @15112 (62,00)
+ 12 @15114 (63,6C)
+ 13 @15116 (30,01)
+ 14 @15118 (07,17)
+ 15 @1511A (70,00)
+ 16 @1511C (60,00)
+ 17 @1511E (61,6A)
+ 18 @15120 (62,00)
+ 19 @15122 (63,6E)
+ 20 @15124 (30,01)
+ 21 @15126 (07,0F)
+ 22 @15128 (60,12)
+ 23 @1512A (61,00)
+ 24 @1512C (F1,0B)
+ 25 @1512E (F0,E9)
+ 26 @15130 (F8,00)
+ 27 @15132 (F9,00)
+ 28 @15134 (FA,80)
+ 29 @15136 (FB,FE)
+ 30 @15138 (F4,00)
+ 31 @1513A (F5,10)
+ 32 @1513C (F6,80)
+ 33 @1513E (F7,FE)
+ 34 @15140 (30,01)
+ 35 @15142 (07,1D)
+ 36 @15144 (60,12)
+ 37 @15146 (61,80)
+ 38 @15148 (F4,00)
+ 39 @1514A (F5,20)
+ 40 @1514C (F6,80)
+ 41 @1514E (F7,FE)
+ 42 @15150 (30,01)
+ 43 @15152 (00,00)
+Grouped:
+ (07,05): (30,01)
+ (07,06): (30,01)
+ (07,11): (70,00)(30,01)
+ (07,12): (70,00)(60,00)(61,68=104)(62,00)(63,6C=108)(30,01)
+ (07,17): (70,00)(60,00)(61,6A=106)(62,00)(63,6E=110)(30,01)
+ (07,0F): (60,12)(61,00)(F1,0B)(F0,E9)(F8,00)(F9,00)(FA,80)(FB,FE)(F4,00)(F5,10)(F6,80)(F7,FE)(30,01)
+ (07,1D): (60,12)(61,80)(F4,00)(F5,20)(F6,80)(F7,FE)(30,01)
+ terminator (00,00) at 0x15152
+Notes: FA at 0x15134 is SFR register 0xFA (pair FA,80), NOT a mailbox command.
+ F0-F9/60-63 are timer/PWM/KBC SFRs (values: 61=104/106, 63=108/110, F0/F1 reload
+ 0x0BE9, F5=0x10/0x20 with F4=00). No pair uses regs A8/94/95/AE/4E (0 hits, Sec.9).
+ 61/63 values 104-110 are numerically near live tach 102-109 but are INIT constants
+ for channels 0x12/0x17; attribution to fan PWM vs tach capture vs keyboard timer
+ cannot be made without CORE dispatch code (prior report Sec.2/5 caveat stands).
+
+================================================================================
+2. TABLE BEFORE DVHR: cand+0x15154..0x151F7 (u16, mostly 321)
+================================================================================
+Hex 0x15150..0x15210:
+15150: 30 01 00 00 41 01 41 01 41 01 41 01 41 01 41 01  0...A.A.A.A.A.A.
+15160: 41 01 41 01 41 01 41 01 41 01 41 01 41 01 41 01  A.A.A.A.A.A.A.A.
+15170: 41 01 41 01 45 00 51 00 5C 00 71 00 86 00 9E 00  A.A.E.Q.\.q.....
+15180: 41 01 41 01 41 01 41 01 41 01 41 01 41 01 41 01  A.A.A.A.A.A.A.A.
+15190: 41 01 41 01 B0 00 B9 00 D0 00 41 01 41 01 41 01  A.A.......A.A.A.
+151A0: 41 01 41 01 41 01 41 01 41 01 41 01 41 01 41 01  A.A.A.A.A.A.A.A.
+151B0: 41 01 41 01 DE 00 EC 00 01 01 06 01 41 01 41 01  A.A.........A.A.
+151C0: 41 01 41 01 41 01 41 01 41 01 41 01 41 01 41 01  A.A.A.A.A.A.A.A.
+151D0: 41 01 41 01 11 01 1B 01 2B 01 00 00 07 00 0D 00  A.A.....+.......
+151E0: 26 00 2C 00 57 00 5D 00 7F 00 85 00 0B 00 00 00  &.,.W.].........
+151F0: 22 00 17 00 3D 00 32 00 57 21 4B 42 30 57 2E 44  "...=.2.W!KB0W.D
+15200: 56 48 52 2E 30 30 2E 31 37 20 00 01 04 05 07 02  VHR.00.17 ......
+
+u16 array 0x15154..0x151D9 (67 entries, index:val):
+ block0 idx0..: [321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321]
+ block1 idx16..: [69, 81, 92, 113, 134, 158, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321]
+ block2 idx32..: [176, 185, 208, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321]
+ block3 idx48..: [222, 236, 257, 262, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321, 321]
+ block4 idx64..: [273, 283, 299]
+ Non-321 values in order (16 values): 69,81,92,113,134,158,176,185,208,222,236,257,262,273,283,299
+ Sentinel/default = 321 (0x0141) everywhere else. Structure: 5 blocks of 16, valid
+ entries only at block starts (block0: none, block1: first 6, block2: first 3,
+ block3: first 4, block4: first 3 then terminator). Either a 16-wide sparse LUT
+ (rows=blocks) or 5 separate 16-entry tables padded with 321; field semantics
+ unknown without CORE code. Values rise monotonically if non-sentinel values are
+ read in file order (69..299 < 321 sentinel), consistent with a threshold/period
+ LUT, but no value matches live tach (102/122/140) or temp/AE triples (Sec.9).
+Tail after zero at 0x151DA (u16 from 0x151DC):
+ [7, 13, 38, 44, 87, 93, 127, 133, 11, 0, 34, 23, 61, 50]
+ As pairs: (7,13)(38,44)(87,93)(127,133) diff +6 each; (11,0) then (34,23)(61,50) diff -11 each.
+ +6/-11 constant pair-diffs are hysteresis-like, but temp interpretation is
+ inconsistent (7..133 span; 87/93 could be C thresholds, 127/133 cannot be CPU C).
+ More likely two interleaved arrays (on/off or A/B) than a fan curve; do not use
+ as fan breakpoints without dispatch code.
+
+================================================================================
+3. DVHR VERSION STRING cand+0x151F8..0x15209
+================================================================================
+Bytes: 57 21 4b 42 30 57 2e 44 56 48 52 2e 30 30 2e 31 37 20
+ASCII: b'W!KB0W.DVHR.00.17 '  = 18 chars ending in space; NUL terminator is byte
+ at 0x1520A (00), which is also byte-map[0] in Sec.4 reading (alternative: string
+ terminator only, map would start 0x1520B with 15 entries - see Sec.4 note).
+Exact match for EC-RAM 0xF0 version string (prior report). No fan data here.
+
+================================================================================
+4. SUBSYSTEM A: byte map + u16 groups cand+0x1520A..0x15327
+================================================================================
+Hex 0x15200..0x15330:
+15200: 56 48 52 2E 30 30 2E 31 37 20 00 01 04 05 07 02  VHR.00.17 ......
+15210: 03 06 08 09 0A 0B 0B 0B 0B 0B 00 00 05 00 0E 00  ................
+15220: 7B 03 7B 03 13 00 18 00 1D 00 22 00 7B 03 27 00  {.{.......".{.'.
+15230: 2C 00 31 00 36 00 7B 03 3B 00 00 00 28 03 26 00  ,.1.6.{.;...(.&.
+15240: 28 03 28 03 2B 00 30 00 35 00 5A 00 00 00 05 00  (.(.+.0.5.Z.....
+15250: 0A 00 0F 00 14 00 81 02 81 02 19 00 00 00 05 00  ................
+15260: 1F 00 2B 00 3B 00 74 00 53 02 AD 00 B3 00 36 02  ..+.;.t.S.....6.
+15270: B8 00 BC 00 53 02 53 02 53 02 53 02 00 00 05 00  ....S.S.S.S.....
+15280: 0A 00 0F 00 14 00 19 00 1E 00 23 00 00 00 0B 00  ..........#.....
+15290: 10 00 15 00 3E 00 43 00 43 01 43 01 43 01 43 01  ....>.C.C.C.C.C.
+152A0: 43 01 43 01 43 01 43 01 48 00 4B 00 00 00 00 00  C.C.C.C.H.K.....
+152B0: 00 00 00 00 C9 00 C9 00 C9 00 C9 00 12 00 12 00  ................
+152C0: 12 00 12 00 C9 00 19 00 1E 00 23 00 00 00 07 00  ..........#.....
+152D0: 13 00 3C 00 3C 00 17 00 1B 00 1F 00 23 00 3C 00  ..<.<.......#.<.
+152E0: 27 00 2B 00 34 00 00 00 B3 02 B3 02 B3 02 B3 02  '.+.4...........
+152F0: 13 00 18 00 1D 00 22 00 00 00 1F 00 2F 00 40 00  ......"...../.@.
+15300: 45 00 78 00 18 02 18 02 18 02 18 02 18 02 18 02  E.x.............
+15310: 18 02 18 02 18 02 00 00 00 00 00 00 00 00 96 00  ................
+15320: 1F 00 27 00 2B 00 00 00 03 00 2E 00 2E 00 2E 00  ..'.+...........
+
+Byte map at 0x1520A (16 B): [0, 1, 4, 5, 7, 2, 3, 6, 8, 9, 10, 11, 11, 11, 11, 11]
+ Hex: 00 01 04 05 07 02 03 06 08 09 0A 0B 0B 0B 0B 0B  (00 01 04 05 07 02 03 06 08 09 0A 0B 0B 0B 0B 0B)
+ Reading as selector map input->output: 0->0,1->1,2->4,3->5,4->7,5->2,6->3,7->6,
+ 8->8,9->9,10->10,11..15->11 (clamp). First 8 entries are a permutation of 0..7;
+ last 4 entries saturate at 11. There are exactly 12 logical groups below if the
+ 0x15328 array is counted as group 11, matching max output 11. This is the ONLY
+ table-selection structure in the fan region; input index source (EC RAM zone/
+ level selector) is not in ROM data (Sec.10).
+U16 groups (single 0x0000 terminator between groups; 4x0000 at 0x152AC,0x15316):
+ G0 @1521C len=15 [5, 14, 891, 891, 19, 24, 29, 34, 891, 39, 44, 49, 54, 891, 59]
+     hex: 0005 000E 037B 037B 0013 0018 001D 0022 037B 0027 002C 0031 0036 037B 003B  sentinel(>=200)=[(891, 4)] small-in-order=[5, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59]
+ G1 @1523C len= 8 [808, 38, 808, 808, 43, 48, 53, 90]
+     hex: 0328 0026 0328 0328 002B 0030 0035 005A  sentinel(>=200)=[(808, 3)] small-in-order=[38, 43, 48, 53, 90]
+ G2 @1524E len= 7 [5, 10, 15, 20, 641, 641, 25]
+     hex: 0005 000A 000F 0014 0281 0281 0019  sentinel(>=200)=[(641, 2)] small-in-order=[5, 10, 15, 20, 25]
+ G3 @1525E len=15 [5, 31, 43, 59, 116, 595, 173, 179, 566, 184, 188, 595, 595, 595, 595]
+     hex: 0005 001F 002B 003B 0074 0253 00AD 00B3 0236 00B8 00BC 0253 0253 0253 0253  sentinel(>=200)=[(595, 5), (566, 1)] small-in-order=[5, 31, 43, 59, 116, 173, 179, 184, 188]
+ G4 @1527E len= 7 [5, 10, 15, 20, 25, 30, 35]
+     hex: 0005 000A 000F 0014 0019 001E 0023  sentinel(>=200)=[] small-in-order=[5, 10, 15, 20, 25, 30, 35]
+ G5 @1528E len=15 [11, 16, 21, 62, 67, 323, 323, 323, 323, 323, 323, 323, 323, 72, 75]
+     hex: 000B 0010 0015 003E 0043 0143 0143 0143 0143 0143 0143 0143 0143 0048 004B  sentinel(>=200)=[(323, 8)] small-in-order=[11, 16, 21, 62, 67, 72, 75]
+ G6 @152B4 len=12 [201, 201, 201, 201, 18, 18, 18, 18, 201, 25, 30, 35]
+     hex: 00C9 00C9 00C9 00C9 0012 0012 0012 0012 00C9 0019 001E 0023  sentinel(>=200)=[(201, 5)] small-in-order=[18, 18, 18, 18, 25, 30, 35]
+ G7 @152CE len=12 [7, 19, 60, 60, 23, 27, 31, 35, 60, 39, 43, 52]
+     hex: 0007 0013 003C 003C 0017 001B 001F 0023 003C 0027 002B 0034  sentinel(>=200)=[] small-in-order=[7, 19, 60, 60, 23, 27, 31, 35, 60, 39, 43, 52]
+ G8 @152E8 len= 8 [691, 691, 691, 691, 19, 24, 29, 34]
+     hex: 02B3 02B3 02B3 02B3 0013 0018 001D 0022  sentinel(>=200)=[(691, 4)] small-in-order=[19, 24, 29, 34]
+ G9 @152FA len=14 [31, 47, 64, 69, 120, 536, 536, 536, 536, 536, 536, 536, 536, 536]
+     hex: 001F 002F 0040 0045 0078 0218 0218 0218 0218 0218 0218 0218 0218 0218  sentinel(>=200)=[(536, 9)] small-in-order=[31, 47, 64, 69, 120]
+ G10 @1531E len= 4 [150, 31, 39, 43]
+     hex: 0096 001F 0027 002B  sentinel(>=200)=[] small-in-order=[150, 31, 39, 43]
+Subgroups by gap size:
+ A1 = G0..G5  (0x1521C..0x152AB, single-zero separators, 4-zero gap at 0x152AC..0x152B3)
+ A2 = G6..G9  (0x152B4..0x15315, 4-zero gap at 0x15316..0x1531D)
+ A3 = G10     (0x1531E..0x15325, single zero at 0x15326) - short header-like [150,31,39,43]
+ A4 = 0x15328 array (Sec.5), plausibly group 11 selected by byte-map clamp.
+Field-semantics tests (see Sec.8/9 for live fit):
+ - 'Small' sequences are exact step-5 ramps in G0 (19,24,29,34,39,44,49,54,59 after
+   header 5,14), G2/G4 (5,10,15,20,25 / 5,10,15,20,25,30,35), G8 (19,24,29,34),
+   G1 tail (38,43,48,53), G5 head/tail (11,16,21 ... 62,67,72,75). Step-4 ramp in
+   G7 (19,23,27,31,35,39,43 with 60 sentinels). No group is a clean (temp,duty)
+   pair list: inserting sentinel pairs breaks monotonicity in every pairing tried
+   (pair, triple, header+pair). Sentinels are per-group constant repeated values:
+   G0=891,G1=808,G2=641,G3=595(+566),G5=323,G6=201,G8=691,G9=536. As temp/10 they
+   are 89.1,80.8,64.1,59.5,32.3,20.1,69.1,53.6 C (all plausible zone criticals);
+   as RPM/5 they are 4455,4040,3205,2975,1615,1005,3455,2680 (4455 near live max
+   but others far below live slowest ~3460 est.); as RPM they are 201-891 (too low
+   vs live ~3460-4760 est.). No scaling makes sentinel a consistent live RPM.
+ - G4 @0x1527E [5,10,15,20,25,30,35] is the ONLY sentinel-free group in A: a clean
+   ramp that fits duty% range (AE 13-31 inside 5..35) better than temp range
+   (CPU 60-84 outside 5..35; other sensors 0xA9/0xAA/0xAC 37-58 also outside).
+   G0 temps 19..59 fit 0xA9/0xAC sensors (46-58) but NOT CPU 0xA8 (61-84, above max).
+
+================================================================================
+5. SUBSYSTEM B: cand+0x15328..0x1545B (u16 array + byte array + 18-B records)
+================================================================================
+Hex 0x15320..0x15480:
+15320: 1F 00 27 00 2B 00 00 00 03 00 2E 00 2E 00 2E 00  ..'.+...........
+15330: 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00  ................
+15340: 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00  ................
+15350: 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00  ................
+15360: 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00  ................
+15370: 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00 2E 00  ................
+15380: 2E 00 30 00 30 00 2E 00 2E 00 06 00 00 02 04 06  ..0.0...........
+15390: 08 0A 0C 0D 7E 01 03 05 07 09 0B 0C 0C 00 00 00  ....~...........
+153A0: 00 00 00 00 00 00 00 00 00 00 00 20 08 20 08 21  ........... . .!
+153B0: 00 00 00 00 00 00 00 00 00 00 00 00 00 20 08 20  ............. . 
+153C0: 08 21 00 00 00 00 00 00 00 00 00 00 00 00 00 20  .!............. 
+153D0: 08 20 08 21 00 00 00 00 00 00 00 00 00 00 00 00  . .!............
+153E0: 00 20 08 20 08 21 00 00 00 00 00 00 00 00 00 00  . . .!..........
+153F0: 00 00 00 00 08 00 08 01 00 00 00 00 00 00 00 00  ................
+15400: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+15410: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+15420: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+15430: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+15440: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+15450: 00 00 00 00 00 00 00 00 00 00 00 00 04 04 04 04  ................
+15460: 04 01 01 04 04 04 04 04 04 04 04 04 04 04 04 04  ................
+15470: 57 00 00 00 3B 00 07 00 4B 00 00 00 0B 00 16 00  W...;...K.......
+
+U16 array @0x15328..0x1538B (50 entries): [3, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 48, 48, 46, 46, 6]
+ Count of 46 = 46; others: index0=3 (header?), idx45=48,46=48, idx49=6 (footer/count?).
+ If LUT indexed by temp/level, it is flat 46 with two 48s near end - a default/
+ fallback curve, not the active varying curve (live AE/tach vary, never flat-46).
+ 46 as duty% exceeds live AE max 31; as RPM/100 = 4600 RPM is near live max 4760
+ but flat-4600 contradicts live variation. Semantics unresolved; do not treat as
+ active curve. Prior '512,1540,2568,3340' artefact explained next:
+BYTE array @0x1538C..0x1539C (17 B): [0, 2, 4, 6, 8, 10, 12, 13, 126, 1, 3, 5, 7, 9, 11, 12, 12]
+ Hex: 00 02 04 06 08 0A 0C 0D 7E 01 03 05 07 09 0B 0C 0C
+ Misread as u16-LE this gives (512,1540,2568,3340,382,1283,2311,3083,12) because
+ both bytes of each pair increase by 4 - artefact, NOT a rising RPM curve.
+ As bytes it is two step-2 runs: [0,2,4,6,8,10,12,13] then [126,1,3,5,7,9,11,12,12].
+ 126 (0x7E) is a sentinel/off value; second run otherwise odd steps 1..11 then
+ 12,12 clamp. Plausible as fan-level-per-index byte LUT for 2 zones, but level
+   13 max here vs byte-map max 11 in Sec.4 - different subsystem or different index.
+
+Pad byte @0x1539D = 0x00 (aligns next array to even).
+18-byte records @0x1539E..0x153F7 (5 records x 18 B, base 0x1539E):
+ rec0 @1539E bytes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 8, 32, 8, 33]  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 20 08 20 08 21
+ rec1 @153B0 bytes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 8, 32, 8, 33]  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 20 08 20 08 21
+ rec2 @153C2 bytes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 8, 32, 8, 33]  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 20 08 20 08 21
+ rec3 @153D4 bytes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 8, 32, 8, 33]  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 20 08 20 08 21
+ rec4 @153E6 bytes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 1]  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 08 00 08 01
+ rec0..rec3 identical: thirteen 0x00, then [32,8,32,8,33] at offsets 13..17.
+ rec4 differs in last field group: [0,8,0,8,1] at offsets 13..17 (i.e. 32->0, 33->1).
+ Fields are byte-sized if base is 0x1539E (32,8,32,8,33); u16 reading at odd
+ offsets (0x0820=2080, 0x2108=8456 in prior-style even dump) is misaligned artefact.
+ 32 could be temp 32C, 8 a level/count, 33 a terminator/level - but 4 identical
+ records + 1 variant = template/default records, not a varying fan curve.
+Zero pad @0x153F8..0x1545B: 100 bytes all 0x00 (verified). Reserved/empty slots.
+
+================================================================================
+6. SUBSYSTEM C: byte map + u16 groups cand+0x1545C..0x1550F
+================================================================================
+Hex 0x15450..0x15520:
+15450: 00 00 00 00 00 00 00 00 00 00 00 00 04 04 04 04  ................
+15460: 04 01 01 04 04 04 04 04 04 04 04 04 04 04 04 04  ................
+15470: 57 00 00 00 3B 00 07 00 4B 00 00 00 0B 00 16 00  W...;...K.......
+15480: 21 00 3D 00 54 00 00 00 05 00 3A 00 45 00 6B 00  !.=.T.....:.E.k.
+15490: 71 00 82 00 87 00 B2 00 B7 00 BB 00 15 01 BF 00  q...............
+154A0: 13 01 D5 00 15 01 6D 00 6D 00 00 00 1C 00 6D 00  ......m.m.....m.
+154B0: 6B 00 6D 00 6B 00 6D 00 6D 00 6B 00 6B 00 6D 00  k.m.k.m.m.k.k.m.
+154C0: 00 00 0A 00 87 00 90 00 99 00 A2 00 AB 00 B4 00  ................
+154D0: 00 00 09 00 12 00 1B 00 23 00 2E 00 38 00 00 00  ........#...8...
+154E0: 09 00 12 00 1B 00 24 00 2D 00 36 00 7F 00 3F 00  ......$.-.6...?.
+154F0: 48 00 51 00 5A 00 63 00 6C 00 7F 00 75 00 00 00  H.Q.Z.c.l...u...
+15500: 04 00 10 00 08 00 0C 00 10 00 10 00 14 00 00 00  ................
+15510: E2 04 00 00 B3 15 14 00 FA 00 90 0B 00 00 00 00  ................
+
+Byte map @0x1545C (20 B): [4, 4, 4, 4, 4, 1, 1, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+ Mostly 4, with 1,1 at indices 5,6. Not a permutation map like Sec.4 (only two
+ distinct values) - more like per-slot type/count array (default 4, exception 1).
+U16 groups (single-zero separated, starting 0x15470):
+ C0 @15470 len= 1 [87]  diffs=[]
+ C1 @15474 len= 3 [59, 7, 75]  diffs=[-52, 68]
+ C2 @1547C len= 5 [11, 22, 33, 61, 84]  diffs=[11, 11, 28, 23]
+ C3 @15488 len=17 [5, 58, 69, 107, 113, 130, 135, 178, 183, 187, 277, 191, 275, 213, 277, 109, 109]  diffs=[53, 11, 38, 6, 17, 5, 43, 5, 4, 90, -86, 84, -62, 64, -168, 0]
+ C4 @154AC len=10 [28, 109, 107, 109, 107, 109, 109, 107, 107, 109]  diffs=[81, -2, 2, -2, 2, 0, -2, 0, 2]
+ C5 @154C2 len= 7 [10, 135, 144, 153, 162, 171, 180]  diffs=[125, 9, 9, 9, 9, 9]
+ C6 @154D2 len= 6 [9, 18, 27, 35, 46, 56]  diffs=[9, 9, 8, 11, 10]
+ C7 @154E0 len=15 [9, 18, 27, 36, 45, 54, 127, 63, 72, 81, 90, 99, 108, 127, 117]  diffs=[9, 9, 9, 9, 9, 73, -64, 9, 9, 9, 9, 9, 19, -10]
+ C8 @15500 len= 7 [4, 16, 8, 12, 16, 16, 20]  diffs=[12, -8, 4, 4, 0, 4]
+Notable (candidate CPU-trip reading, Sec.8): C0=[87] (single critical-trip-like
+ value), C1=[59,7,75] (59 on, 7 hysteresis-like, 75 full-like), C2=[11,22,33,61,84]
+ (61 and 84 are exact live temp extremes 61..84; 11,22,33 step-11 could be duty%
+ levels 11/22/33 spanning AE 13-31). C6/C7 are step-9 ramps (9,18,27,36,45,54...),
+ C5 tail step-9 (135,144,153,162,171,180). C7 contains 127 sentinels (0x7F).
+ C3/C4 contain 107/109 values (near live tach 109 baseline in duty-hunt log) but
+ also 277,275,191,213 - no clean (temp,duty,tach) triple. C as a whole has the
+ only values in the 60-87C CPU range in a short group (C0/C1/C2); A groups' temps
+ top out at 59 (G0) except isolated 60/62/64/67/69/72/75 values in G5/G7/G9.
+
+================================================================================
+7. SUBSYSTEM D: triangular records cand+0x15510..0x1566F (352 B, 8 records)
+================================================================================
+Hex 0x15510..0x15670 (u16 view to follow):
+15510: E2 04 00 00 B3 15 14 00 FA 00 90 0B 00 00 00 00  ................
+15520: E2 04 00 00 E2 04 00 00 B3 15 14 00 FA 00 2C 01  ..............,.
+15530: FA 00 90 0B 00 00 00 00 E2 04 00 00 E2 04 00 00  ................
+15540: E2 04 00 00 B3 15 14 00 FA 00 2C 01 FA 00 2C 01  ..........,...,.
+15550: FA 00 90 0B 00 00 00 00 E2 04 00 00 E2 04 00 00  ................
+15560: E2 04 00 00 E2 04 00 00 B3 15 14 00 FA 00 2C 01  ..............,.
+15570: FA 00 2C 01 FA 00 2C 01 FA 00 90 0B 00 00 00 00  ..,...,.........
+15580: E2 04 00 00 E2 04 00 00 E2 04 00 00 E2 04 00 00  ................
+15590: E2 04 00 00 B3 15 14 00 FA 00 2C 01 FA 00 2C 01  ..........,...,.
+155A0: FA 00 2C 01 FA 00 2C 01 FA 00 90 0B 00 00 00 00  ..,...,.........
+155B0: E2 04 00 00 E2 04 00 00 E2 04 00 00 E2 04 00 00  ................
+155C0: E2 04 00 00 E2 04 00 00 B3 15 14 00 FA 00 2C 01  ..............,.
+155D0: FA 00 2C 01 FA 00 2C 01 FA 00 2C 01 FA 00 2C 01  ..,...,...,...,.
+155E0: FA 00 90 0B 00 00 00 00 E2 04 00 00 E2 04 00 00  ................
+155F0: E2 04 00 00 E2 04 00 00 E2 04 00 00 E2 04 00 00  ................
+15600: E2 04 00 00 B3 15 14 00 FA 00 2C 01 FA 00 2C 01  ..........,...,.
+15610: FA 00 2C 01 FA 00 2C 01 FA 00 2C 01 FA 00 2C 01  ..,...,...,...,.
+15620: FA 00 90 0B 00 00 00 00 E2 04 00 00 E2 04 00 00  ................
+15630: E2 04 00 00 E2 04 00 00 E2 04 00 00 E2 04 00 00  ................
+15640: E2 04 00 00 E2 04 00 00 B3 15 14 00 FA 00 2C 01  ..............,.
+15650: FA 00 2C 01 FA 00 2C 01 FA 00 2C 01 FA 00 2C 01  ..,...,...,...,.
+15660: FA 00 2C 01 FA 00 2C 01 FA 00 90 0B 00 00 00 00  ..,...,.........
+
+Records split by terminator u16 sequence [2960,0,0]:
+ R0 @15510 size=16B len_u16=8 prefix(1250,0)x1 suffix=[5555, 20, 250, 2960, 0, 0]
+     full: [1250, 0, 5555, 20, 250, 2960, 0, 0]
+ R1 @15520 size=24B len_u16=12 prefix(1250,0)x2 suffix=[5555, 20, 250, 300, 250, 2960, 0, 0]
+     full: [1250, 0, 1250, 0, 5555, 20, 250, 300, 250, 2960, 0, 0]
+ R2 @15538 size=32B len_u16=16 prefix(1250,0)x3 suffix=[5555, 20, 250, 300, 250, 300, 250, 2960, 0, 0]
+     full: [1250, 0, 1250, 0, 1250, 0, 5555, 20, 250, 300, 250, 300, 250, 2960, 0, 0]
+ R3 @15558 size=40B len_u16=20 prefix(1250,0)x4 suffix=[5555, 20, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+     full: [1250, 0, 1250, 0, 1250, 0, 1250, 0, 5555, 20, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+ R4 @15580 size=48B len_u16=24 prefix(1250,0)x5 suffix=[5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+     full: [1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+ R5 @155B0 size=56B len_u16=28 prefix(1250,0)x6 suffix=[5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+     full: [1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+ R6 @155E8 size=64B len_u16=32 prefix(1250,0)x7 suffix=[5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+     full: [1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+ R7 @15628 size=72B len_u16=36 prefix(1250,0)x8 suffix=[5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+     full: [1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 1250, 0, 5555, 20, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 300, 250, 2960, 0, 0]
+End @15670 (next structure at 0x15670).
+Structure per record Rk (k=0..7): (1250,0)x(k+1), then [5555,20], then
+ (250,300)xk + [250], then [2960,0,0]. Both repetition counts grow with k -
+ a triangular/staircase layout, NOT fixed-size records. Prior report's
+ '[1250,5555,20,250,(300,250)xN,2960]' omitted the growing (1250,0) prefix.
+U32-LE reading is nonsensical (e.g. 1316275, 193986810 at 0x15514) - fields are u16.
+Live test: 5555 > live max RPM ~4760, 2960 < live slowest est. ~3460, 1250/250/300/20
+ match no live (temp,AE,tach) value as a triple; 250 appearing 36x is a data
+ constant here, not EC-RAM offset 0xFA (Sec.9/10). Adjacent structures are
+ battery/sensor related (Sec.7b), so D is most likely a battery-profile or
+ template table for 8 battery/model indices, NOT the active fan curve.
+
+7b. Beyond 0x15670 (for boundary completeness, not fan-curve candidates):
+Hex 0x15670..0x15760:
+15670: 88 13 61 1E 0A 00 1E 00 00 00 00 00 88 13 61 1E  ..a...........a.
+15680: 0A 00 1E 00 00 00 00 00 9F 01 61 1E 14 00 90 01  ..........a.....
+15690: 00 00 00 00 9F 01 00 00 26 01 61 1E 14 00 78 01  ........&.a...x.
+156A0: 18 00 F4 01 00 00 16 03 08 00 60 16 00 09 16 00  ..........`.....
+156B0: 16 19 09 12 00 16 02 09 1A 00 16 01 09 18 00 16  ................
+156C0: 18 09 10 00 16 1C 09 14 00 16 20 0B 40 00 16 21  .......... .@..!
+156D0: 0B 50 00 16 22 0B 70 00 16 1B 09 2A 00 16 04 09  .P..".p....*....
+156E0: 20 00 16 05 09 22 00 16 06 09 24 00 16 07 09 26   ...."....$....&
+156F0: 00 16 03 09 0A 00 55 55 55 00 00 00 16 03 08 00  ......UUU.......
+15700: 60 16 16 09 1C 00 16 14 09 2C 00 16 15 09 28 00  `........,....(.
+15710: 16 09 09 08 00 16 0D 09 04 00 16 0E 09 3E 00 16  .............>..
+15720: 0F 09 00 00 16 10 09 02 00 16 0B 09 06 00 16 00  ................
+15730: 09 16 00 16 17 09 1E 00 16 0C 09 2E 00 16 08 09  ................
+15740: 0E 00 16 0A 09 0C 00 16 13 09 34 00 16 12 09 32  ..........4....2
+15750: 00 16 11 09 30 00 16 18 09 10 00 FF FF FF 00 00  ....0...........
+
+ Pattern: [5000,7777?,10,30,0,0] x2 (88 13 61 1E 0A 00 1E 00...), then stride-5
+ byte records '16 <id> <09/0B/03> <val,00>' from ~0x156A8 (e.g. 16 03 08 00 60,
+ 16 00 09 16 00, 16 19 09 12 00...) terminated by FF FF FF at 0x1575D..0x1575F.
+ Then battery vendor strings @0x15760..0x1580C ('DELL SONY SANYO PanasonicSONY_OLD
+ SDI SMP-LGC2.MOTOROLA DP-LGC84...' + 'PBACLIONNICDNIMHNIZNRAM ZNARLIP '), then
+ E0/F0-pattern tables from 0x15830. Payload ends 0x16805 (last data bytes
+ 'DA DA 10 C5 00' at 0x16800..0x16804); cand+0x16805..0x1FFFF is all 0xFF (38907 B, verified).
+
+================================================================================
+8. FAN CURVE RECONSTRUCTION vs LIVE POINTS
+================================================================================
+Steady-state empirical curve from live points (independent of ROM tables):
+ Idle/hot points (61C,AE15) and (78C,AE26): slope = 11/17 = 0.647 AE/C.
+ Linear AE(T) ~= 15 + 0.647*(T-61): predicts AE(60)=14.4, AE(65)=17.6, AE(78)=26.0,
+ AE(84)=29.9. Parent ranges (AE 13 at ~60C, 31 at ~84C) fit this line within ~1-2.
+ Cold-hunt cooled point (65C,AE23,tach140) is +5.4 AE above the line AND tach140
+ (slowest) despite AE23 > idle AE15 (tach122). NO monotonic T->AE->tach table can
+ fit all three points simultaneously if AE=duty% and tach=period. Therefore the
+ EC loop must involve hysteresis, ramp lag, a second sensor (0xA9/0xAA/0xAC), or
+ 0x94 is not a simple period for the same fan as 0xAE. Any ROM-only reconstruction
+ must be judged on idle+hot (steady) points, treating cooled point as hysteresis/lag.
+Tach->RPM scale (parent): period102 ~= 4760 RPM max => K ~= 485520, so period122
+ ~= 3980 RPM, period140 ~= 3470 RPM, period255 = stopped (saturated). K is parent-
+ derived and approximate; ROM tables contain no 3400-4800 RPM u16 targets (Sec.9).
+
+Candidate ROM readings scored against steady live points (AE% assumed; errors = pred-actual):
+ (a) A-G4 [5,10,15,20,25,30,35] as duty% per +5C step, base 55C (duty at 55,60,65,70,75,80,85):
+     pred AE: 61C->11 (-4), 65C->15 (-8, cooled outlier), 78C->28 (+2), 84C->34 (+3 vs parent31)
+     Base 60C: 61->6 (-9), 65->10 (-13), 78->26 (0), 84->32 (+1). Max 35 fits AE max 31 range.
+ (b) A-G0 smalls [19..59 step5] as temps / duties-by-index: CPU 61-84C is ABOVE max temp 59,
+     so curve saturates for all live CPU temps -> contradicts tach variation 102..140.
+     REJECTED as CPU (0xA8) active curve; plausible only for cooler sensors 0xA9/0xAC (46-58C).
+ (c) C-CPU trips: C0=87C critical, C1=[59 on,7,75 full], C2=[11,22,33 duties; 61,84C temps]:
+     Linear (61C,11%)->(84C,33%): pred 61->11 (-4), 65->14.8 (-8.2 cooled), 78->27.3 (+1.3), 84->33 (+2).
+     Thresholds fit steady points as well as (a); 61/84 exact live extremes is suggestive
+     but isolated (single occurrence each in OEM region for pair 61,84 at 0x15482).
+ (d) B flat-46 array @0x15328: flat duty/RPM at all temps -> contradicts live variation. REJECTED as active.
+ (e) D triangular @0x15510: values 5555/2960 outside live RPM range, no temp/AE match. REJECTED as fan curve.
+Ranking (low-moderate confidence, dispatch code unavailable):
+ 1. Subsystem A duty ramp G4 (selected by byte-map input 2->G4) IF fan zone index = 2 and
+    AE is duty%: clean 5..35% ramp, max fits, steady-state errors <=4 (base55) except cooled lag point.
+ 2. Subsystem C trips (87/59/75 + 61/84) IF fan is driven by CPU 0xA8 thresholds: only short
+    group with CPU-range temps, errors similar to (1). Cannot distinguish (1) vs (2) statically:
+    they may be duty table (A) + trip table (C) used together by CORE for the same fan.
+ 3. A-G0/G1/G5 etc. are other zones/sensors (temps 19-59C), not CPU active curve.
+Most defensible reconstructed AUTO curve (steady-state, combining live + closest ROM values):
+  T <= ~59-60C : fan low/off (AE ~13-15% min observed; no ROM value proves 0% - G4 min 5%)
+  T = 61C     : AE ~15% (live), tach ~122 (~3980 RPM est.)
+  T = 65C     : AE ~18% steady (live cooled 23% is lag/hysteresis, tach140 slowest during ramp-down)
+  T = 75C     : AE ~24-28% (interpolated; C1 '75 full' candidate, G4 base55 duty25% at 75C)
+  T = 78C     : AE 26% (live), tach 102 (max ~4760 RPM est.) - at/above full-speed threshold
+  T = 84C     : AE ~31% max observed (parent), tach at/near max; ROM candidates cap at 33-35% (C2/G4)
+  T >= 87C    : critical trip candidate C0=87 (no live data; fan presumably max/clamp 35% in G4 reading)
+ Hysteresis: ROM candidates 6C (tail pairs Sec.2), 7 (C1 middle value), 5C (A step) -
+  all ROM constants; cooled-point lag (+5 AE, tach140) implies effective hysteresis/ramp
+  of several degrees / tens of seconds, consistent in magnitude with 5-7C candidates.
+ Duty clamp: G4 max 35% (or C2 max 33%) is the only ROM clamp near live AE max 31;
+  B-array 46 and D 5555 are NOT clamps for active fan (out of live range / flat).
+ Manual-mode duty default: NO candidate found. No group is labelled/structured as
+  manual default; closest flat defaults are B-46 (46 flat) and G6/G8 sentinel blocks,
+  neither matches live manual behaviour (parent: AE overwritten in auto; no manual
+  default value in live data provided).
+
+================================================================================
+9. LIVE-VALUE SEARCHES (exact, even-aligned u16 in cand+0x15000..0x16805 unless stated)
+================================================================================
+ u16 102 (tach94 fast): 0 hits []
+ u16 122 (tach94 idle): 0 hits []
+ u16 140 (tach94 slowest): 0 hits []
+ u16 143 (tach95 cooled): 0 hits []
+ u16 255 (tach stopped): 2 hits ['0x15c2c', '0x16490']
+ u16 4750 (RPM max): 0 hits []
+ u16 15 (AE idle): 8 hits ['0x15252', '0x15282', '0x15830', '0x15bde', '0x15ef0', '0x16186', '0x161c4', '0x16476']
+ u16 23 (AE cooled): 3 hits ['0x151f2', '0x152d6', '0x15ef2']
+ u16 26 (AE hot): 2 hits ['0x156b8', '0x1637a']
+ u16 61 (temp idle): 5 hits ['0x151f4', '0x15482', '0x16602', '0x166dc', '0x167b6']
+ u16 78 (temp hot): 0 hits []
+ u16 84 (temp max parent): 1 hits ['0x15484']
+ u16 102,122,143,4750: ZERO hits. 140: zero even-aligned hits in OEM region
+ (only misaligned byte coincidences). 4300-4760 range: zero u16 targets in
+ 0x1520A..0x15670 (5555 at 0x15510 is above range, 2960 below).
+ Consecutive u16 pairs (temp,AE),(temp,tach),(AE,tach) and triples for all three
+ cold-hunt live points, both orders, u16 and byte forms: ZERO hits anywhere in
+ 0x15000..0x16805. Isolated single pairs that do occur - (60,23)@0x152D4 in G7,
+ (69,120)@0x15300 in G9, (69,107)@0x1548C in C3, (61,84)@0x15482 in C2 - are
+ singletons in dense tables (expected by chance); none forms a sequence with
+ the other live points and none is load-bearing.
+ Conclusion: active curve values are NOT stored as plain live-unit (C,AE%,period
+ or RPM) triples. EC must scale/interpolate (duty% -> PWM timer reload, e.g. INIT
+ F4-F9/60-63 Sec.1) or use a sensor other than 0xA8 for some zones.
+
+================================================================================
+10. HOST-MODIFIABLE IN PRINCIPLE? (thermal offset / manual default / clamps / selectors)
+================================================================================
+EC-RAM offset search in fan tables (even u16, cand+0x1520A..0x15670):
+ 0xA8 (168, temp 0xA8): 0 hits []
+ 0x94 (148, tach 0x94): 0 hits []
+ 0x95 (149, tach 0x95): 0 hits []
+ 0xAE (174, duty 0xAE): 0 hits []
+ 0x4E (78, status 0x4E): 0 hits []
+ 0xF0 (240, version 0xF0): 0 hits []
+ 0xFA (250): 36 hits, ALL in Subsystem D @0x15510.. as the data constant 250
+ (context [5555,20,250,300...] / [250,2960,0]) - a value, not a register index.
+ Byte search for A8/94/95/AE/4E in pair-style tables (INIT 0x150FC, 0x156A8 records,
+ 0x15830 records): ZERO hits each. No table field mirrors EC RAM live offsets.
+Thermal offset field: none identified. Candidate hysteresis constants (ROM, not
+ host fields) are C1 middle value 7, tail pair-diffs +6/-11 (Sec.2), A step 5C.
+ No signed small-offset sequence adjacent to a temp list was found; an offset
+ applied by CORE from EC RAM/BIOS would not appear in these ROM tables.
+Manual-mode duty default / clamps: no labelled manual field. ROM clamp candidates
+ (effective only if CORE uses that group): G4 max 35, C2 max 33, C0 trip 87,
+ byte LUT max 12/13 (Sec.5), sentinel 127 in C7 / 126 in Sec.5 byte array.
+Table-selection indices: ROM byte maps Sec.4 (0x1520A, 16->12 clamp11) and Sec.6
+ (0x1545C, values 4/1) are ROM constants. The RUNTIME selector (which zone/level
+ index CORE feeds the map) must live in EC RAM/CORE state; its offset cannot be
+ determined from ROM data tables (prior report: no direct A8/AE/4E/FA access in
+ code immediates; access is indirect/table-driven).
+VERDICT: No field in cand+0x150F8..0x15670 is host-writable at runtime. All are
+ BIOS-SPI ROM constants in the EC payload image (cand+0x100..0x16805), loaded
+ read-only by EC firmware. In principle (offline reflash only, out of scope) a
+ modified ROM could change thresholds/duties/clamps, but that is not a host
+ runtime interface. Runtime host influence, if any, would have to be via an EC-RAM
+ selector/duty register consumed indirectly by CORE - no such offset is encoded
+ in these tables, and live probing (parent) shows 0xAE writes are overwritten.
+
+================================================================================
+11. $TAG SECTOR cand+0x20000..0x30000 (ROM 0x1A0000, 64 KiB, separate from EC flash)
+================================================================================
+Header hex:
+20000: 24 54 41 47 01 00 00 00 5D C2 8E 14 00 00 00 00  $TAG....].......
+20010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+20020: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+20030: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+
+Header u32s @0x20000: ['0x47415424', '0x1', '0x148ec25d', '0x0', '0x0', '0x0', '0x0', '0x0']
+ '$TAG' magic, u32 version(?) = 1 at +4, u32 at +8 = 0x148EC25D (5D C2 8E 14 LE;
+ checksum/serial/date - format unknown, single occurrence), rest of header zero.
+Non-zero bytes in whole 64 KiB sector: 247 / 65536 (65289 zero, 212 x 0xFF, rest header/string).
+Byte counter top: [(0, 65289), (255, 212), (1, 4), (69, 3), (65, 2), (71, 2)]
+Sparse FF blob + string area 0x21180..0x21280:
+21180: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 E6  ................
+21190: 00 00 00 FF FB 00 FF FF FF FF FF FF FF FF FF FF  ................
+211A0: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+211B0: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+211C0: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+211D0: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+211E0: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+211F0: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+21200: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+21210: FF FF FF FF FF FF FF 49 4D 41 47 45 53 45 52 56  .......IMAGESERV
+21220: 45 52 31 00 FF FF FF FF FF FF FF FF FF FF FF FF  ER1.............
+21230: FF FF FF FF FF FF FF FE 1A FF FF FF FF FF FF FF  ................
+21240: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+21250: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+21260: FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF  ................
+21270: 32 88 13 88 13 00 00 00 00 00 00 00 00 00 00 00  2...............
+
+Isolated single bytes in zero sea: 0x01@0x2008B, 0x02@0x2108E, 0xE6@0x2118F,
+ 04 FF FF @0x213D0, 01 @0x213DA, 01 FF FF FF FF FF FF @0x21424 (likely erased-
+ block markers / wear-level metadata, not config values).
+FF blob @0x21193..0x21274 (~229 B): mostly 0xFF with ASCII 'IMAGESERVER1\0' at
+ 0x21217, bytes FE 1A at 0x21237, and trailing '32 88 13 88 13' (0x32,0x88,0x13,
+ 0x88,0x13) at 0x21270..0x21274 before zeros resume. Only other ASCII string
+ >=4 chars in sector is '$TAG' itself (search verified).
+Assessment: Insyde BIOS 'tag' sector for image-server/manufacturing provisioning
+ (IMAGESERVER1), NOT EC code and NOT EC fan config. No temp/duty/RPM/offset
+ fields, no EC-RAM offsets, no version string for EC (DVHR is at 0x151FC in EC
+ payload). Trim at 0x20000 for pure EC flash image (prior report). No host-
+ modifiable fan parameter in $TAG.
+
+================================================================================
+12. SUMMARY ANSWERS
+================================================================================
+1. Record sizes/fields: INIT byte pairs (Sec.1); 321-LUT u16x67+tail (Sec.2);
+   A: byte-map 16B + u16 groups G0-G10 (lens 15,8,7,15,7,15,12,12,8,14,4) with
+   per-group sentinel constants + step-5/4 small ramps (Sec.4); B: u16x50 flat-46
+   + byte17 + 18B records x5 (Sec.5); C: byte-map 20B + u16 groups C0-C8 lens
+   1,3,5,17,10,7,6,15,7 (Sec.6); D: triangular u16 records R0-R7 (Sec.7).
+   No group parses cleanly as fixed (temp,duty,RPM) struct records.
+2. Reconstructed auto curve (steady): ~15% duty at 61C rising ~0.65%/C to ~26% at
+   78C (max tach) and ~31-35% at 84-87C; hysteresis/lag several C (cooled point).
+   Closest ROM candidates: A-G4 duty ramp 5..35% (map input2) and/or C trips
+   59/75/87 + 61/84 - cannot be distinguished without CORE dispatch disassembly.
+   A-G0 (temps to 59C) is rejected for CPU 0xA8, plausible for cooler sensors.
+3. Host-writable in principle at runtime? NO field in these ROM tables. No EC-RAM
+   offset (A8/94/95/AE/4E) encoded, no thermal-offset/manual-default field found;
+   selection maps and clamps are ROM constants. Offline ROM patch only (out of scope).
+4. $TAG: BIOS provisioning sector ($TAG v1 + IMAGESERVER1), no fan config there.
+
+Artifacts: this report (temp only, repo untouched). Parser scripts in temp re/:
+ parse_tables.py, parse2.py...parse7.py, gen_report.py (this generator).

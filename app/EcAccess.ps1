@@ -113,20 +113,20 @@ function Write-MmioByte {
 }
 
 function Invoke-EcTxn {
-    # Replicates the BIOS SMM EC-transaction: write mode@+2, cmd@+0, poll status@+0x4E (0x55 -> 0).
+    # Replicates the BIOS SMM EC-transaction: write mode@+2, cmd@+0, poll status@+0x4E.
+    # Single loop: EC sets 0x55 while busy then clears to 0; either observation
+    # of 0 after at least one read means done (0x55 may already have passed -
+    # MMIO reads are slow, don't burn the full busy-wait deadline first).
     param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][byte]$Cmd, [Parameter(Mandatory)][byte]$Mode)
     Write-MmioByte -Handle $Handle -Offset 2 -Value $Mode
     Write-MmioByte -Handle $Handle -Offset 0 -Value $Cmd
-    $deadline = (Get-Date).AddMilliseconds(600)
+    $deadline = (Get-Date).AddMilliseconds(1500)
     $saw = $false
     while ((Get-Date) -lt $deadline) {
-        if ((Read-MmioByte -Handle $Handle -Offset 0x4E) -eq 0x55) { $saw = $true; break }
-        Start-Sleep -Milliseconds 5
-    }
-    $deadline = (Get-Date).AddMilliseconds(2000)
-    while ((Get-Date) -lt $deadline) {
-        if ((Read-MmioByte -Handle $Handle -Offset 0x4E) -eq 0) { break }
-        Start-Sleep -Milliseconds 5
+        $st = Read-MmioByte -Handle $Handle -Offset 0x4E
+        if ($st -eq 0x55) { $saw = $true }
+        elseif ($st -eq 0) { break }
+        Start-Sleep -Milliseconds 2
     }
     return $saw
 }
