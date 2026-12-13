@@ -10,6 +10,40 @@
 
 Add-Type -AssemblyName System.Management
 
+# The BDat/BFn embedded-instance shuffle is done in C# (same as
+# DellFanManagement): PowerShell's ManagementObject adapter mangles the
+# byte[] / embedded instance, and CIM cmdlets don't surface the out instance.
+# Buffer must be 4096 bytes on this BIOS (WQAA reports 0x1000); a 32768-byte
+# buffer is rejected with WBEM_E_INVALID_PARAMETER.
+if (-not ('EcFanDellWmi' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Management;
+public static class EcFanDellWmi {
+    public static byte[] Execute(byte[] buffer) {
+        var scope = new ManagementScope(@"\\.\root\wmi");
+        scope.Connect();
+        var datClass = new ManagementClass(scope, new ManagementPath("BDat"), null);
+        var instance = datClass.CreateInstance();
+        instance["Bytes"] = buffer;
+        var fnClass = new ManagementClass(scope, new ManagementPath("BFn"), null);
+        var p = fnClass.GetMethodParameters("DoBFn");
+        p["Data"] = instance;
+        var searcher = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM BFn"));
+        searcher.Options.EnsureLocatable = true;
+        foreach (ManagementObject obj in searcher.Get()) {
+            if (obj["InstanceName"].ToString().ToUpper().Contains("PNP0C14")) {
+                var res = obj.InvokeMethod("DoBFn", p, null);
+                var data = (ManagementBaseObject)res["Data"];
+                return (byte[])data["Bytes"];
+            }
+        }
+        return null;
+    }
+}
+'@ -ReferencedAssemblies System.Management
+}
+
 $script:DellTokenCache = @{}   # token -> set-value (Output3 from TokenRead)
 
 function Invoke-DellSmi {
@@ -22,44 +56,28 @@ function Invoke-DellSmi {
         [uint32]$Input4 = 0
     )
 
-    $buffer = New-Object byte[] 32768
+    $buffer = New-Object byte[] 4096
     $head = [BitConverter]::GetBytes([uint16]$Class) + [BitConverter]::GetBytes([uint16]$Selector) +
             [BitConverter]::GetBytes([uint32]$Input1) + [BitConverter]::GetBytes([uint32]$Input2) +
             [BitConverter]::GetBytes([uint32]$Input3) + [BitConverter]::GetBytes([uint32]$Input4) +
             (New-Object byte[] 16)
     [Array]::Copy($head, $buffer, $head.Length)
 
-    $scope = New-Object System.Management.ManagementScope('\\.\root\wmi')
-    $scope.Connect()
+    $out = [EcFanDellWmi]::Execute($buffer)
+    if ($null -eq $out) { return $null }
 
-    $datClass = New-Object System.Management.ManagementClass($scope, (New-Object System.Management.ManagementPath('BDat')), $null)
-    $instance = $datClass.CreateInstance()
-    $instance['Bytes'] = $buffer
-
-    $fnClass = New-Object System.Management.ManagementClass($scope, (New-Object System.Management.ManagementPath('BFn')), $null)
-    $params = $fnClass.GetMethodParameters('DoBFn')
-    $params['Data'] = $instance
-
-    $searcher = New-Object System.Management.ManagementObjectSearcher($scope, (New-Object System.Management.ManagementObjectQuery('SELECT * FROM BFn')))
-    foreach ($obj in $searcher.Get()) {
-        if ($obj['InstanceName'].ToUpper() -like '*PNP0C14*') {
-            $result = $obj.InvokeMethod('DoBFn', $params, $null)
-            $out = $result['Data']['Bytes']
-            return [pscustomobject]@{
-                Class    = [BitConverter]::ToUInt16($out, 0)
-                Selector = [BitConverter]::ToUInt16($out, 2)
-                Input1   = [BitConverter]::ToUInt32($out, 4)
-                Input2   = [BitConverter]::ToUInt32($out, 8)
-                Input3   = [BitConverter]::ToUInt32($out, 12)
-                Input4   = [BitConverter]::ToUInt32($out, 16)
-                Output1  = [BitConverter]::ToUInt32($out, 20)
-                Output2  = [BitConverter]::ToUInt32($out, 24)
-                Output3  = [BitConverter]::ToUInt32($out, 28)
-                Output4  = [BitConverter]::ToUInt32($out, 32)
-            }
-        }
+    return [pscustomobject]@{
+        Class    = [BitConverter]::ToUInt16($out, 0)
+        Selector = [BitConverter]::ToUInt16($out, 2)
+        Input1   = [BitConverter]::ToUInt32($out, 4)
+        Input2   = [BitConverter]::ToUInt32($out, 8)
+        Input3   = [BitConverter]::ToUInt32($out, 12)
+        Input4   = [BitConverter]::ToUInt32($out, 16)
+        Output1  = [BitConverter]::ToUInt32($out, 20)
+        Output2  = [BitConverter]::ToUInt32($out, 24)
+        Output3  = [BitConverter]::ToUInt32($out, 28)
+        Output4  = [BitConverter]::ToUInt32($out, 32)
     }
-    return $null
 }
 
 function Get-DellToken {

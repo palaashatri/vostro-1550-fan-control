@@ -110,24 +110,35 @@ level; each level should be verified on this machine by watching EC tach
 - WMI classes `BDat`, `BFn` (method `DoBFn`), `QDat` all exist in
   `root/wmi`. Enumerating `BFn` instances requires elevation
   ("Access denied" non-elevated).
-- A read-only probe (`app/dell-token-probe.ps1`, elevated) is written and
-  ready; it was not yet run to completion at the time of writing because
-  the UAC prompt was dismissed. **Next step: run it elevated and confirm
-  tokens `0x02FD`, `0x0332`-`0x0335`, `0x0405`, `0xF600` return Output1 = 0.**
+- **Transport works** (elevated probe, 2026-12-13): `DoBFn` executes and
+  returns a full buffer, but only with a **4096-byte** buffer (this BIOS
+  reports `0x1000` in `WQAA`; a 32768-byte buffer is rejected with
+  `WBEM_E_INVALID_PARAMETER`). PowerShell's `System.Management` adapter
+  mangles the embedded instance, so `DellSmi.ps1` now does the call through
+  a small embedded C# helper (same pattern as DellFanManagement).
+- **All ten fan/sensor tokens read back status −1** (`0xFFFFFFFF`):
+  `0x02FD`, `0x02FE`, `0x0332`-`0x0335`, `0x0405`, `0x0406`, `0xF600`,
+  `0xF610` (class 0, selector 0). Either this BIOS build (A06) does not
+  implement token reads, or it expects different class/selector values.
+  A discriminator probe (LCD token `0x007D` as control, selectors 0-3,
+  class 2, Info class 17) is prepared and pending an elevated run.
 - `app/DellSmi.ps1` implements the full client (read/write tokens, fan
   level set, auto restore, RPM read) and `EcFanControl.ps1` auto-detects it
-  (`Backend: auto`): if the probe read succeeds, the slider drives BIOS
+  (`Backend: auto`): if a token read ever succeeds, the slider drives BIOS
   fan levels; otherwise it falls back to the EC register backend (currently
   unmapped on this model, slider stays disabled - by design, no blind writes).
 
 ## 4. Conclusion / next experiments
 
-1. Run `app\dell-token-probe.ps1` elevated; confirm token readability.
-2. Set each fan token once, watch EC tach `0x94/0x95` and temp `0xA8` to
-   build this machine's percent→token table (replace the DellFanManagement
-   defaults in `DellSmi.ps1` if they differ).
-3. Verify persistence (token writes survive until reboot / auto-restore),
-   the 85 °C guard, and restore-on-exit behaviour of the tray app.
-4. Only if the token interface is absent: resume the EC hunt with a true
-   cold capture (machine idle, nothing running) to contrast fan-off vs
-   fan-on EC RAM, looking for a mode/setpoint register.
+1. Run the class/selector variant probe elevated (control token `0x007D`,
+   selectors 0-3, class 2, Info class 17) to decide whether token reads are
+   unsupported on BIOS A06 or just need different addressing. **Pending.**
+2. If a read variant succeeds: set each fan token once, watch EC tach
+   `0x94/0x95` and temp `0xA8` to build this machine's percent→token table
+   (replace the DellFanManagement defaults in `DellSmi.ps1` if they differ),
+   then verify persistence, the 85 °C guard, and restore-on-exit.
+3. If token reads are truly unsupported: resume the EC hunt with a true
+   cold capture (machine completely idle) to contrast fan-off vs fan-on
+   EC RAM, looking for a mode/setpoint register; or probe the SMM `0x79`
+   mailbox service subcommands (used by `GINT`/`GINF`) for an EC-write
+   service - carefully, one subcommand at a time.
