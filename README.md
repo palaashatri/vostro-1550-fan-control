@@ -103,8 +103,31 @@ Identified with `ec-acpi.ps1`, `ec-discovery.ps1` and `ec-watch.ps1`:
 
 The DSDT has no `EmbeddedControl` OperationRegion - all firmware EC access goes
 through a BIOS SMM mailbox (port `0xB2` + memory buffer), and the fan curve runs
-inside the EC/SMM firmware. Direct fan override therefore needs the EC "manual mode"
-register, which has not been identified on this model yet.
+inside the EC/SMM firmware. Direct EC-register fan override would need the EC
+"manual mode" register, which has not been identified on this model yet (a
+12-minute idle/cooldown capture never actually cooled the machine - CPU stayed
+at 76-80 °C - so that experiment is still open; see `docs/research.md`).
+
+### Dell SMBIOS tokens (preferred backend)
+
+The same DSDT implements the official Dell SMBIOS WMI token interface:
+ACPI device `AMW0` (`PNP0C14`) with `_WDG` GUIDs `8D9DDCBC-...` (BDat data
+block) and `A80593CE-...` (BFn method `DoBFn`), routed
+`WMBA -> PHWM ("QSET") -> SMI 0x0D`. This is the interface used by
+[libsmbios](https://github.com/dell/libsmbios) and DellFanManagement, and it
+exposes fan tokens (`0x02FD` override enable, `0x0332`-`0x0335`/`0x0405`
+speed levels, `0xF600` fan RPM).
+
+Verify it on this machine (elevated, read-only):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File app\dell-token-probe.ps1
+```
+
+If the tokens read back, the tray app (`Backend: auto`, the default) uses
+them automatically: the 0-100 slider snaps to the nearest BIOS fan level,
+"Auto" restores BIOS control, and the 85 °C guard still applies. The EC
+register backend remains as a fallback. Full analysis: `docs/research.md`.
 
 ## Usage
 

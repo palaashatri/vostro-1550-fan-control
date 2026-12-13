@@ -1,0 +1,133 @@
+# Research notes: fan control on the Dell Vostro 1550
+
+Machine: Dell Vostro 1550 (P18F), BIOS A06 (Phoenix SecureCore Tiano),
+Intel Core i3-2350M, Windows 10 Enterprise LTSC 21H2.
+
+## 1. Platform identification
+
+- No ACPI Embedded Controller device exists: there is no `PNP0C09` device in
+  the DSDT or in PnP, and no `OperationRegion (..., EmbeddedControl, ...)`.
+  Windows therefore never touches the EC; BIOS accesses it from SMM.
+- The EC chip itself sits on LPC I/O ports `0x62`/`0x66` and answers the
+  standard ACPI EC handshake (our `ecaccess.sys` driver proves this). EC RAM
+  is 256 bytes; bytes `0xF0`-`0xFF` hold the firmware ID `0W.DVHR.00.17`.
+- `MS_SystemInformation` WMI reports EC firmware 0.6, BIOS A06.
+- Firmware-to-OS thermal access is via SMM: DSDT methods `GINT`/`GINF` use a
+  byte-upload/download SMM mailbox (commands `0x7B`/`0x7C`/`0x79`/`0x7D` to
+  port `0xB2`, data byte in the `SMIB` field of the EXBU SystemMemory region
+  at `0xDAFE7F98`). Direct byte commands seen in the DSDT: `0x84` (lid),
+  `0x89`, `0x98` (power/AC status), `0x46`, `0xEE`, `0x7A`, `0x8A`, `0x9A`.
+- A second SMM path is the `ESWI`/`QSET` mailbox in the same EXBU region
+  (`WCMD`/`WDID`/`WBUF`, trigger `SMII = 0xEC` or `0x0D`).
+
+## 2. EC register map (empirical, this machine)
+
+Method: `ec-discovery.ps1` (full dumps under load) + `ec-watch.ps1`
+(250-500 ms sampling of the `0x90`-`0xAF` bank through idle/load/cool phases),
+317 combined samples.
+
+| Offset | Meaning | Evidence |
+|---|---|---|
+| `0xA8` | CPU temperature °C | 62-65 idle, 84 under load, decays after; matches ACPI thermal zone |
+| `0x94` / `0x95` | Fan tach period (inverse speed) | 121-128 idle → 102 under load; corr(temp) ≈ -0.68 |
+| `0xAE` | Thermal controller output (firmware fan effort) | 13-31, corr(temp) = +0.60; **writes are overwritten by firmware within ~1 s** (proven with `ec-write-probe.ps1`: write 29 → read back 28/27, restore readback differs) |
+| `0xA9` | Slow thermal quantity | 49-57, corr(temp) = +0.39 |
+| `0xA0` | Slow thermal/status quantity | 131-134, corr(temp) = +0.55 |
+| `0xF0`-`0xFF` | EC firmware ID string | `0W.DVHR.00.17` |
+
+Registers `0xA1`-`0xA7` read `0x80` constantly (likely battery/SMBus mirror
+block, not fan control). No register in EC RAM behaves like a writable fan
+duty setpoint or a manual/auto mode flag.
+
+### Failed experiments
+
+- **Hot/cold diff capture (12 min idle, Balanced + passive cooling):**
+  inconclusive. The CPU never cooled (76 °C → 80 °C) because the machine was
+  kept busy during the window; tach (`0x94/0x95` = 102) and `0xAE` (26) were
+  identical in both dumps, so no fan-state contrast was captured. The watch
+  CSVs (idle vs load) remain the reliable contrast dataset.
+- **Direct write to `0xAE`:** works electrically but the EC firmware loop
+  rewrites it immediately. `0xAE` is an output mirror, not a setpoint.
+  Consistency-mode re-writing (our tray app's EC fallback) fights the
+  firmware every 700 ms and is not a clean solution.
+
+### Comparison with sibling models
+
+Dolnor's Vostro 3450 / Inspiron N4110 work (Phoenix SCT + ITE IT8518E) uses
+a completely different map: temps at `0x55`-`0x5B`, fan mode at `0x60`
+(`0x40` = auto bit), level at `0x63`, RPM word at `0x68/0x69`. On the 1550
+those offsets are zero/constant, so that map does **not** transfer. The
+3450 also only has discrete fan levels (~3700/4700 RPM), not arbitrary duty.
+
+## 3. Dell SMBIOS token interface (the promising path)
+
+The DSDT implements the standard Dell SMBIOS-over-WMI protocol:
+
+- ACPI device `AMW0`, `_HID = "PNP0C14"`, `_UID = 0`
+  (PnP instance `ACPI\PNP0C14\0`).
+- `_WDG` GUIDs: `8D9DDCBC-A997-11DA-B012-B622A1EF5492` (BDat, data block),
+  `A80593CE-A997-11DA-B012-B622A1EF5492` (BFn, method `DoBFn`, flags=2),
+  `9DBB5994-...` (query block), `A3776CE0-...`, plus the MOF GUID.
+- Query `WQAA` returns the Dell header (`"DELL"`, `" WMI"`, version 1,
+  buffer size `0x1000`).
+- Method `WMBA` extracts a length from the buffer (`WBUF + 0x2C <= 0x1000`)
+  and calls `PHWM`, which sets `WCMD = "QSET"`, `WDID`, `WBUF` in the EXBU
+  SMM mailbox and triggers `SMII = 0x0D`; the (possibly modified) 4096-byte
+  `WBUF` is returned. This is exactly the transport libsmbios /
+  dell-smbios and DellFanManagement use.
+
+### Token protocol (from libsmbios `token_list.csv` + DellFanManagement)
+
+36-byte struct: `Class u16, Selector u16, Input1..4 u32, Output1..4 u32`.
+Class 0 = token read (Input1 = token; Output1 = status, Output2 = current,
+Output3 = value-to-set). Class 1 = token write (Input1 = token,
+Input2 = value). Selector 0 = standard, 2 = AC-only.
+
+Fan tokens:
+
+| Token | Meaning |
+|---|---|
+| `0x02FD` | FanControlOverrideEnable (disable automatic control) |
+| `0x02FE` | FanControlOverrideDisable (re-enable automatic control) |
+| `0x0332` | FanSpeedAuto |
+| `0x0333` | FanSpeedHigh (named) |
+| `0x0334` | FanSpeedMedium (named) |
+| `0x0335` | FanSpeedLow (named) |
+| `0x0405` | FanSpeedMediumHigh (named) |
+| `0x0406` | FanSpeedMediumLow (named) |
+| `0xF600` / `0xF610` | Fan1 / Fan2 RPM read |
+
+Caveat (documented in DellFanManagement): observed speeds do not match the
+token names on all models. Their empirically tested mapping is
+Off→`0x0405`, Low→`0x0334`, Medium→`0x0333`, High→`0x0335`, and auto-restore
+is `FanSpeedAuto` + `FanControlOverrideDisable`. Our slider uses that
+mapping (`app/DellSmi.ps1`, `$FanPercentToToken`) and snaps to the nearest
+level; each level should be verified on this machine by watching EC tach
+`0x94/0x95` after setting it.
+
+### Status on this machine
+
+- WMI classes `BDat`, `BFn` (method `DoBFn`), `QDat` all exist in
+  `root/wmi`. Enumerating `BFn` instances requires elevation
+  ("Access denied" non-elevated).
+- A read-only probe (`app/dell-token-probe.ps1`, elevated) is written and
+  ready; it was not yet run to completion at the time of writing because
+  the UAC prompt was dismissed. **Next step: run it elevated and confirm
+  tokens `0x02FD`, `0x0332`-`0x0335`, `0x0405`, `0xF600` return Output1 = 0.**
+- `app/DellSmi.ps1` implements the full client (read/write tokens, fan
+  level set, auto restore, RPM read) and `EcFanControl.ps1` auto-detects it
+  (`Backend: auto`): if the probe read succeeds, the slider drives BIOS
+  fan levels; otherwise it falls back to the EC register backend (currently
+  unmapped on this model, slider stays disabled - by design, no blind writes).
+
+## 4. Conclusion / next experiments
+
+1. Run `app\dell-token-probe.ps1` elevated; confirm token readability.
+2. Set each fan token once, watch EC tach `0x94/0x95` and temp `0xA8` to
+   build this machine's percent→token table (replace the DellFanManagement
+   defaults in `DellSmi.ps1` if they differ).
+3. Verify persistence (token writes survive until reboot / auto-restore),
+   the 85 °C guard, and restore-on-exit behaviour of the tray app.
+4. Only if the token interface is absent: resume the EC hunt with a true
+   cold capture (machine idle, nothing running) to contrast fan-off vs
+   fan-on EC RAM, looking for a mode/setpoint register.

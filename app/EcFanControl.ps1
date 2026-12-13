@@ -1,12 +1,16 @@
-# EcFanControl.ps1 - tray application for EC-based fan control.
-# Requires: ecaccess driver loaded, elevated PowerShell (the EC device is admin-only).
+# EcFanControl.ps1 - tray application for laptop fan control.
+# Backends (see fan-config.json "Backend"):
+#   auto    - Dell SMBIOS tokens (DellSmi.ps1) if available, else EC registers
+#   dellsmi - Dell SMBIOS tokens only (official BIOS interface, BDat/BFn WMI)
+#   ec      - raw EC registers via ecaccess.sys (needs FanDutyOffset mapped)
+# Requires: elevated PowerShell (EC device and Dell WMI are admin-only).
 #
 # Tray icon: single click -> quick slider popup, double click -> full dashboard,
-# right click -> context menu. Fan registers are configured in fan-config.json
-# (filled in after running ec-discovery.ps1).
+# right click -> context menu.
 
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 . (Join-Path $PSScriptRoot 'EcAccess.ps1')
+. (Join-Path $PSScriptRoot 'DellSmi.ps1')
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -15,12 +19,14 @@ Add-Type -AssemblyName System.Drawing
 # ---------------------------------------------------------------- config ---
 $configPath = Join-Path $PSScriptRoot 'fan-config.json'
 $defaultConfig = [ordered]@{
+    Backend         = 'auto'  # auto | dellsmi | ec
+    MaxRpm          = 5300    # fan RPM at 100% (for % display on the dellsmi backend)
     FanDutyOffset   = $null   # EC offset that holds fan duty
     FanModeOffset   = $null   # EC offset that switches manual/auto
     ModeManualValue = $null
     ModeAutoValue   = $null
     DutyMax         = 255     # duty value that means 100%
-    MinPercent      = 20      # safety floor for the slider
+    MinPercent      = 20      # safety floor for the slider (EC backend)
     TempOffset      = 168     # EC CPU temperature register (0xA8, discovered on Vostro 1550)
     FanRpmLowOffset = $null   # fan tach register(s), optional
     FanRpmHighOffset = $null
@@ -38,7 +44,10 @@ $script:fanMapped = ($null -ne $config.FanDutyOffset)
 # ---------------------------------------------------------------- state ----
 $script:handle  = $null
 $script:manual  = $false
+$script:targetPercent = $null
 $script:suppressSlider = $false
+$script:backend = $null          # resolved at startup: 'ec' or 'dellsmi'
+$script:appliedLevelPercent = $null
 $script:lastDump = New-Object int[] 256
 for ($i = 0; $i -lt 256; $i++) { $script:lastDump[$i] = -2 }
 
@@ -53,6 +62,15 @@ function Connect-Device {
 }
 
 function Get-FanPercent {
+    if ($script:backend -eq 'dellsmi') {
+        try {
+            $rpm = Get-DellFanRpm
+            if ($null -ne $rpm -and $config.MaxRpm -gt 0) {
+                return [math]::Round($rpm * 100 / $config.MaxRpm)
+            }
+        } catch { }
+        return $script:appliedLevelPercent
+    }
     if (-not $script:fanMapped -or $null -eq $script:handle) { return $null }
     try {
         $duty = Read-EcByte -Handle $script:handle -Offset ([byte]$config.FanDutyOffset)
@@ -60,8 +78,22 @@ function Get-FanPercent {
     } catch { return $null }
 }
 
-function Apply-FanPercent {
+function Write-FanDuty {
     param([int]$Percent)
+    if ($script:backend -eq 'dellsmi') {
+        try {
+            $nearest = $script:FanPercentToToken.Keys | Sort-Object { [math]::Abs($_ - $Percent) } | Select-Object -First 1
+            if (Set-DellFanPercent -Percent $Percent) {
+                $script:appliedLevelPercent = $nearest
+                Set-Status "Manual: $Percent% (BIOS level $nearest%)"
+            } else {
+                Set-Status "BIOS token write failed at $Percent%"
+            }
+        } catch {
+            Set-Status "BIOS token write failed: $($_.Exception.Message)"
+        }
+        return
+    }
     if (-not $script:fanMapped -or $null -eq $script:handle) { return }
     if ($Percent -lt $config.MinPercent) { $Percent = $config.MinPercent }
     $duty = [int][math]::Round($Percent * $config.DutyMax / 100)
@@ -70,15 +102,55 @@ function Apply-FanPercent {
             Write-EcByte -Handle $script:handle -Offset ([byte]$config.FanModeOffset) -Value ([byte]$config.ModeManualValue)
         }
         Write-EcByte -Handle $script:handle -Offset ([byte]$config.FanDutyOffset) -Value ([byte]$duty)
-        $script:manual = $true
-        Set-Status "Manual: $Percent% (duty $duty)"
+        Set-Status "Manual: $Percent% (duty $duty, consistency mode)"
     } catch {
         Set-Status "Write failed: $($_.Exception.Message)"
     }
 }
 
-function Set-FanAuto {
+# Consistency mode (EC backend only): while a target is set, the duty is
+# re-written every 700 ms so the EC firmware's automatic loop cannot take
+# the fan back over. Dell SMBIOS tokens are persistent - no re-write needed.
+$manualTimer = New-Object System.Windows.Forms.Timer
+$manualTimer.Interval = 700
+$manualTimer.add_Tick({
+    if ($script:backend -eq 'dellsmi') { return }
+    if ($null -ne $script:targetPercent) { Write-FanDuty -Percent $script:targetPercent }
+})
+$manualTimer.Start()
+
+function Apply-FanPercent {
+    param([int]$Percent)
+    if ($script:backend -eq 'dellsmi') {
+        $script:targetPercent = $Percent
+        $script:manual = $true
+        Write-FanDuty -Percent $Percent
+        return
+    }
     if (-not $script:fanMapped -or $null -eq $script:handle) { return }
+    $script:targetPercent = $Percent
+    $script:manual = $true
+    Write-FanDuty -Percent $Percent
+}
+
+function Set-FanAuto {
+    if ($script:backend -eq 'dellsmi') {
+        $script:targetPercent = $null
+        $script:appliedLevelPercent = $null
+        try {
+            if (Set-DellFanAuto) {
+                $script:manual = $false
+                Set-Status 'Fan: automatic (BIOS control)'
+            } else {
+                Set-Status 'BIOS auto-restore failed.'
+            }
+        } catch {
+            Set-Status "BIOS auto-restore failed: $($_.Exception.Message)"
+        }
+        return
+    }
+    if (-not $script:fanMapped -or $null -eq $script:handle) { return }
+    $script:targetPercent = $null
     try {
         if ($null -ne $config.FanModeOffset) {
             Write-EcByte -Handle $script:handle -Offset ([byte]$config.FanModeOffset) -Value ([byte]$config.ModeAutoValue)
@@ -88,6 +160,30 @@ function Set-FanAuto {
     } catch {
         Set-Status "Auto failed: $($_.Exception.Message)"
     }
+}
+
+function Resolve-Backend {
+    $want = if ($config.Backend) { $config.Backend.ToLower() } else { 'auto' }
+    if ($want -ne 'ec') {
+        try {
+            if (Test-DellSmiAvailable) {
+                $script:backend = 'dellsmi'
+                $script:fanMapped = $true
+                return "Backend: Dell SMBIOS tokens (BDat/BFn)"
+            }
+        } catch { }
+        if ($want -eq 'dellsmi') {
+            $script:backend = 'dellsmi'
+            $script:fanMapped = $true
+            return 'Backend: Dell SMBIOS tokens (forced, probe failed - writes may fail)'
+        }
+    }
+    if ($script:fanMapped) {
+        $script:backend = 'ec'
+        return 'Backend: EC registers (ecaccess.sys)'
+    }
+    $script:backend = 'ec'
+    return 'Backend: none - fan control unavailable (run dell-token-probe.ps1 elevated, or map EC registers)'
 }
 
 # ----------------------------------------------------------------- icon ----
@@ -137,7 +233,7 @@ function Update-SliderUi {
         $ValueLabel.Text = "$($Slider.Value)%"
     } else {
         $Slider.Enabled = $false
-        $ValueLabel.Text = 'fan registers not mapped - run discovery'
+        $ValueLabel.Text = 'no fan backend - run elevated (dell-token-probe.ps1)'
     }
 }
 
@@ -421,11 +517,14 @@ $tray.add_DoubleClick({
 })
 
 # ------------------------------------------------------------------ start --
+$backendMsg = Resolve-Backend
 if (Connect-Device) {
-    Set-Status 'Driver connected.'
+    Set-Status "$backendMsg; driver connected."
 } else {
-    Set-Status 'Driver NOT connected - \\.\EcAccess unavailable.'
-    $tray.ShowBalloonTip(4000, 'EC Fan Control', 'Cannot open \\.\EcAccess. Start the ecaccess driver and run elevated.', [System.Windows.Forms.ToolTipIcon]::Error)
+    Set-Status "$backendMsg; driver NOT connected - EC sensors/grid unavailable."
+    if (-not $script:fanMapped) {
+        $tray.ShowBalloonTip(4000, 'EC Fan Control', 'No fan backend available. Run elevated (see app\dell-token-probe.ps1).', [System.Windows.Forms.ToolTipIcon]::Error)
+    }
 }
 
 $appContext = New-Object System.Windows.Forms.ApplicationContext
