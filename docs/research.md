@@ -193,6 +193,11 @@ Findings:
   affect tach — `0x8B` is a free-running counter. **Conclusion: EC RAM
   exposes no writable fan setpoint or mode register on this machine.**
   All candidates are firmware-owned mirrors/counters/snapshots.
+  A second full sweep with EC-auto **disabled via SMI** (`0x34A3` engaged,
+  `0x35A3` restored in `finally`) also found nothing: the single hit
+  (`0x93`) retested as thermal-drift false positive (firmware clamps it
+  to `0x14`; tach merely followed the cooling curve). Manual mode does
+  not unmask any setpoint register.
 - **SX11 buffer-mailbox service** (SMI byte commands `0x7B`/`0x7C`/`0x79`/`0x7D`):
   all subcommands used by this DSDT were enumerated from the disassembled
   AML — `0x04`/`0x12` (temperature reads, `GINT`/`GINF`), `0x06` (sleep-state
