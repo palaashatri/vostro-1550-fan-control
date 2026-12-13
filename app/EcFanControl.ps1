@@ -21,7 +21,7 @@ $defaultConfig = [ordered]@{
     ModeAutoValue   = $null
     DutyMax         = 255     # duty value that means 100%
     MinPercent      = 20      # safety floor for the slider
-    TempOffset      = $null   # EC CPU temperature register (deg C)
+    TempOffset      = 168     # EC CPU temperature register (0xA8, discovered on Vostro 1550)
     FanRpmLowOffset = $null   # fan tach register(s), optional
     FanRpmHighOffset = $null
 }

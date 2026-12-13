@@ -90,6 +90,22 @@ Or install everything (driver + app + autostart) with the release installer:
 powershell -ExecutionPolicy Bypass -File installer\install.ps1
 ```
 
+### Register map discovered on the Vostro 1550
+
+Identified with `ec-acpi.ps1`, `ec-discovery.ps1` and `ec-watch.ps1`:
+
+| Offset | Meaning | Evidence |
+|---|---|---|
+| `0xA8` | CPU temperature (deg C) | 62-65 idle, 80-84 under load, decays after |
+| `0x94` / `0x95` | Fan tach indicator (inverse of speed) | drops when the fan spins up |
+| `0xAE` | Thermal controller output | firmware-managed; writes are overwritten immediately |
+| `0xF0`-`0xFF` | EC firmware ID string | `0W.DVHR.00.17` |
+
+The DSDT has no `EmbeddedControl` OperationRegion - all firmware EC access goes
+through a BIOS SMM mailbox (port `0xB2` + memory buffer), and the fan curve runs
+inside the EC/SMM firmware. Direct fan override therefore needs the EC "manual mode"
+register, which has not been identified on this model yet.
+
 ## Usage
 
 ### Discovery
@@ -147,6 +163,9 @@ driver/build.ps1             builds ecaccess.sys with WDK + MSVC
 driver/install-driver.ps1     test-sign + register the driver service (dev)
 app/EcAccess.ps1             P/Invoke helpers for \\.\EcAccess
 app/ec-discovery.ps1         read-only EC register discovery
+app/ec-watch.ps1             read-only high-resolution watch of selected registers
+app/ec-acpi.ps1              dumps ACPI tables + EC field map from the DSDT/SSDT
+app/ec-write-probe.ps1        guarded single-register write experiment (auto-restore)
 app/EcFanControl.ps1         tray app (popup + dashboard)
 app/start-tray.cmd           elevated launcher
 installer/install.ps1        full installer

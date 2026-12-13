@@ -19,7 +19,7 @@ $script:IOCTL_EC_WRITE = 0x00222004
 $script:EcHandle = [IntPtr]::Zero
 
 function Open-EcDevice {
-    $h = [EcNative.Kernel32]::CreateFileW('\\.\EcAccess', 0xC0000000, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+    $h = [EcNative.Kernel32]::CreateFileW('\\.\EcAccess', 3221225472, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
     if ($h -eq [IntPtr](-1) -or $h -eq [IntPtr]::Zero) {
         $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
         throw "Cannot open \\.\EcAccess (Win32 error $err). Is the ecaccess driver running and are you elevated?"
