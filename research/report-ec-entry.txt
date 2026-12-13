@@ -1,0 +1,340 @@
+Dell Vostro 1550 EC firmware (Insyde KBC "0W.DVHR.00.17") - entry point & banking model
+========================================================================================
+Method: READ-ONLY static analysis only. No drivers, no SMI, no EC register writes,
+nothing executed on hardware. Image: ec-candidate.bin (196608 B, SHA256
+5ed70516...d69077, verified identical to prior carve). Custom 8051 decoder
+(reused prior work\dis8051.py; note its mnemonics for opcodes 91/F1/E1 are
+ACALL/AJMP - correctly 1-2 B - and A5 is the only truly undefined opcode).
+Capstone used only to reject Thumb decode. A tiny BIOS PEI stub at ROM
+0x3D5308 was also inspected (see sec.7) - it is generic, not EC-specific.
+
+===================================================================================
+1. IMAGE LAYOUT (verified)
+===================================================================================
+Header cand+0x000..0x0FF (256 B, mostly zero):
+  +00 u32LE 0x1678        (5752; x16 = 0x16780)
+  +04 u32LE 0x004E        (78)
+  +08 DE 07 02 01 00 00 24 03 60 05 00 00 00 01 02 00 82 B3 00 00
+      as u16LE: 07DE(2014) 0102 0000 0324(804) 0560(1376) 0000 0100 0002 B382 0000
+      (no field decodes unambiguously; 2014/2.1-style version or segment
+       offsets/sizes are both consistent - treat as opaque flasher descriptor)
+  +40 u32LE 0x0388        (904)
+  +44 36 8D 64 00         low16 0x8D36 = sum16(payload) - RECOMPUTED, exact:
+      sum16(cand[0x100:0x16805]) = 0x8D36. High16 0x0064 unexplained.
+  +48 E0 00 E0 00         (u16LE 0xE0, 0xE0)
+  +50 "$ML0W.DV.HR$"      Insyde model marker at ROM 0x180050.
+Payload cand+0x100..0x16804 (91909 B, checksum bounds above are exact),
+then 0xFF pad to cand+0x20000 (128 KiB EC flash image; first non-FF after
+0x16804 is none before 0x20000). cand+0x20000.. is the separate "$TAG"
+BIOS sector - NOT EC code (prior report, confirmed: "$TAG" at +0x20000).
+
+Segmentation by content/stats (per-1KiB entropy ~5.5 and byte mix are uniform
+across the whole code/template area - no seams at 4K/8K/16K/32K boundaries):
+  cand+0x100..0x135  u16-looking table (see sec.5), then copyright string.
+  cand+0x136..0x175  "Copyright 1996-1999, all rights reserved\r\n"
+                     "Insyde Software Corp.\0"
+  cand+0x176..~0x14800  template/fragment region (sec.3-4). Homogeneous:
+                     entropy 5.0-6.2 per KiB, zero-byte ~10-23%, top bytes
+                     drift slowly (0x10/0x12 early -> 0x0B frequent after
+                     0x10000) consistent with slowly-varying counter/pointer
+                     fields, NOT with bank boundaries. Checked explicitly at
+                     cand+0x8000, +0x8100, +0x10000, +0x10100: mid-template
+                     bytes in all cases, no per-bank header/page-0 restart.
+  cand+~0x14800..0x15000 pointer-ish tables (u32LE values into code area,
+                     e.g. 0x00013A08, 0x000102A8 xmany, 0x00010150, 0x000355xx;
+                     format unconfirmed - see sec.6).
+  cand+0x150BA..0x16804 OEM data: "KBC CORE 4.00.06 04/27/06" /
+                     "KBC OEM 0.02.01 03/11/03", register-init pair table at
+                     ~0x150F8 ((07,05)(30,01)(07,06)...(F0..F9,60..63) pairs),
+                     "0W.DVHR.00.17" at 0x151FC, index byte table at 0x1520A,
+                     u16 thermal/duty curve tables 0x1521C..0x155FF (prior
+                     report sec.4), battery-vendor strings ~0x15760,
+                     byte-mix tables 0x15830.. (0xE0/0xF0-pattern records),
+                     a near-random high-entropy block at 0x15C00..~0x15D7F
+                     (per-64B entropy ~5.5-5.8/6.0, zero ~0-3/64B - unlike
+                     everything else; contents look like packed/nibbled data,
+                     e.g. 15F80: e5 e2 eb ec c1 c6 cf c8 dd da d3 d4 69 6e 67 60...;
+                     NOT identified - not code-shaped, not text), then more
+                     u16 tables to 0x16804 (incl. 0x7D00- and 0x3600-runs).
+  Transforms rejected (tested here + prior): byte pair-swap (both phases -
+                     decode eyeballed: MOV 0Fh,R0 / LJMP 810Fh repeats, nonsense;
+                     its high score in one scorer is an artifact), nibble swap,
+                     bit-reverse, rotate-left 1..7 (all 256), invert, XOR/ADD/SUB
+                     single-byte keys (best short-window scores spurious, no
+                     window becomes coherent), stride-2/3/4 deinterleave (prior),
+                     Thumb-2 (capstone decode at 0x100/0x800/0x822/0x2096 is
+                     MOVS R2,R2 / STR nonsense), whole-block reversal schemes
+                     implied by strings staying plain. The image is byte-normal:
+                     strings and tables read correctly in place.
+
+===================================================================================
+2. BANKING / PC-MAPPING MODEL
+===================================================================================
+Negative evidence first:
+ * No interrupt-vector-like structure anywhere: strict scan for LJMP at
+   8-byte-spaced vector slots (PC3,0B,13,...) over whole image/ROM (prior)
+   finds only template false positives. No LJMP reset vector at cand+0x0,
+   +0x100, +0x8000/+0x8100, +0x10000/+0x10100 (all mid-stream/table bytes).
+ * No bank-switch trampolines of the usual form: search for
+   "MOV direct,#imm ... LJMP ... RET" within 12 B: 0 hits. "LJMP;RET" raw
+   hits: only 26, targets scattered (025Dh x6 etc. - template coincidences).
+ * No startup idioms at all (raw byte search, whole payload):
+     MOV SP,#imm (75 81) 0   MOV SP,A (F5 81) 0
+     MOV IE,#imm (75 A8) 0   MOV IE,A (F5 A8) 0
+     MOV PSW (75 D0 / F5 D0) 0   MOV IP (75 B8/F5 B8) 0   MOV TMOD 0
+     MOV direct,#imm (75 xx yy) TOTAL raw occurrences in 91909 B: 45
+     MOV A,#imm (74 xx) total: 123
+   Real compiled 8051 firmware (reset + CORE) cannot look like this - SP/IE
+   MUST be set somewhere. They are not set in this image in any encoding.
+   Conclusion: reset/startup code is either in chip boot ROM (jumping to a
+   fixed flash address) or table-driven via the OEM init-pair table
+   (cand+0x150F8) executed by generated fragments - in neither case does a
+   classic reset sequence exist in the image to be found.
+ * No statistically distinct "real compiled code" region exists in payload:
+   per-512B density of compiled-code markers (74,75,78-7F,E5,F5,85) has
+   median 4, code-area max ~21 (mostly 78-7F data bytes); the only high
+   blocks are OEM text/table areas (0x15B00 score 64 = ASCII-range bytes).
+   So there is NO hidden CORE-interpreter region separable by density.
+
+Positive mapping evidence (the one discriminating test):
+ Linear decode from a validated stub start (cand+0x2076, sec.3) stays tiled
+ for 1130 instructions to cand+0x2800 with only 2 A5 bytes (at 0x222E,0x2366)
+ and 53 LJMP terminators. AJMP targets in that decode were tested against
+ the decode's own instruction-boundary set under two PC mappings:
+   Mapping A: PC = file offset        (header is PC page 0)
+     AJMP on-boundary: 40/60 = 67%   (boundary density itself is 59%)
+   Mapping B: PC = file offset - 0x100 (payload starts at PC0, header stripped)
+     AJMP on-boundary: 75/87 = 86%
+ Repeated-target consistency also favors B: AJMPs to file2300/2322/2332/2346
+ (A) miss 3-4x each, while their B counterparts 2400/2422/2432/2446 hit.
+ Caveat (material): boundary density is high (59%) and fragment period is
+ ~32 B, so a +0x100 shift often lands on another fragment start - B's edge
+ is real but not overwhelming. Mapping B is ADOPTED below as primary;
+ mapping A remains possible. Under B:
+   - PC0 = cand+0x100 (u16 table, sec.5), PC0x76 = cand+0x176 (first code
+     after copyright string), common area PC<0x8000 = cand+0x100..0x8100.
+   - LJMP tail-call targets seen in validated stubs (4F60h, 5522h, 6122h,
+     6172h) are all < 0x8000 = common area; LCALL targets 0/10h/20h/30h/40h
+     are page-0 addresses (but page-0 contents under B are the sec.5 table,
+     not trampolines - so those LCALL encodings are probably NOT literal
+     calls; see sec.4).
+   - Templates flow seamlessly across cand+0x8100 (PC8000) and cand+0x10000:
+     if 32K/64K flash banks exist, file order = flash order and bank seams
+     are inside fragments (no fragment was found straddling cand+0x8100 with
+     an LJMP, but searches there were inconclusive). Most economical model:
+     ONE logical flash stream (128 KiB chip, ~92 KiB used), PC window
+     banked by chip hardware in the usual ITE way (common low 32K +
+     switchable high window), but the IMAGE itself needs no bank reordering
+     to disassemble - fragments are contiguous in file order.
+   Rejected: scrambled/interleaved layout (all transforms negative, strings/
+   tables in place, fragment tiling in file order). "Banked with overlays"
+   in the file-layout sense: no evidence; treat file as linear flash image.
+
+===================================================================================
+3. THE TEMPLATES ARE GENERATED FRAGMENTS (not compiled functions, not plain data)
+===================================================================================
+Region cand+~0x800 and cand+~0x2000 show the clearest structure. Key evidence
+that linear 8051 decode from fragment starts is locally correct:
+ * Decode from cand+0x2096 tiles EXACTLY through successive stubs, each ending
+   in a 3-byte LJMP tail-call, next stub beginning immediately after:
+     02096: 1e DEC R6; 03 RR A; 1e DEC R6; 01 40 AJMP; 54 F0 ANL A,#F0h;
+            61 46 AJMP; 59 ANL A,R1; 00 NOP; B0 00 ANL C,/00h; 50 04 JNC;
+            10 B4 58 JBC B4h,+58h; 87 FF MOV FFh,@R1; E2 MOVX A,@R0;
+            10 74 58 JBC 74h,+58h; 01 01 AJMP; 06 INC @R0; 01 00 AJMP;
+            C0 28 PUSH 28h; 02 4F 60 LJMP 4F60h          -> next stub 0x20B8
+     020B8: 1e 03 1e 01 41 59 05 50 04 10 B4 58 85 FF E2 10 54 58 05 01 00 58
+            00 01 15 59 00 C0 08 02 4F 60                 -> next stub 0x20D8
+     020D8: 1e 03 A7 01 07 01 C0 54 F0 61 28 59 37 59 42 59 90 B0 00 B2 00
+            50 04 10 B4 58 86 FF E2 10 64 58 06 01 02 01 73 59 82 59 00 C0 DA
+            01 70 5D 00 5F 84 5D 44 5F 02 55 22 (LJMP 5522h)
+            61 02 61 32 4C 40 55 30 4C 40 61 40 4C 02 61 22 (LJMP 6122h) ...
+   Stub lengths vary (34, 32, ~40...) in step with opcode lengths inside
+   (e.g. 85 = 3-byte MOV FFh,E2h vs 87/86 = 2-byte) - fixed-size data records
+   would not do that. JBC rel8 is invariably +58h and its targets in this
+   decode land on boundaries (2100,2106,211C,2122...). Verbatim sub-blocks
+   repeat across stubs ("61 02 61 32 4C 40 55 30 4C 40 61 40 4C 02 61 22",
+   "70 5D 00 5F 84 5D 44 5F 02 55 22", "1E 03 1E 01 40 54 F0 61 46 59 00 B0...")
+   with a few operand bytes varying per instance (bit-address in JBC:
+   B4/74/54/64/84/A0/B0..., counter-like byte 84..8C, PUSH direct 28/08/66/94...).
+ * Counter-evidence / limits (must be stated): overall rel8-branch boundary
+   rate in the same decode is only 56% vs 59% boundary density (chance) -
+   most decoded rel8 branches (JC 40 55, JNB 30 4C 40, CJNE...) sit in the
+   "61 02..." segments and are almost certainly DATA (jump/dispatch tables)
+   between fragments, decoded falsely. Byte-frequency is record-like:
+   00h 17.6%, 10h 4.4%, 12h 3.7%, 71h 3.0%, 01h/20h 2.8%...; A5 only 31 bytes
+   in 91909 (0.03%); MOV-immediate opcodes nearly absent (sec.2).
+ Synthesis: the region is Insyde codegen output - many small generated
+ handler FRAGMENTS (real 8051, entered at stub starts / AJMP targets /
+   dispatch-table entries, sharing tails, ending in LJMP tail-calls to
+   common fragments 4F60h/5522h/6122h... or RET/RETI) INTERLEAVED at ~30-byte
+   granularity with dispatch/jump DATA tables and parameter records.
+ Linear sweep is therefore valid ONLY within a fragment from its entry;
+ it desyncs (silently, into plausible-looking data-as-code) at fragment
+ boundaries that are data. This explains both the tiling successes and the
+ rel8/AJMP-density failures, and why no start offset yields a long clean
+ compiled function.
+
+Region cand+0x800 templates (prior "LCALL 0/10h/20h + JMP @A+DPTR + CJNE #64h"):
+ raw units (~10-22 B, variable) e.g.
+   12 00 10 73 BA 64 81 42 | 12 00 00 73 BB 64 00 5D 01 27 1F C9 02 F8
+   12 00 10 73 BC 64 81 42 | 12 00 00 73 BD 64 00 5D 01 27 1F C9 04 F8
+   12 00 20 73 BE 64 FF C0 71 F9 | 12 00 10 73 C0 64 81 42 ...
+   12 00 00 73 BF 64 00 5D 0F C9 C8 F6 | 1E 03 0F 88 01 F2 10 06 9E 16 ...
+ Decoded as 8051 from unit start: LCALL 0010h; JMP @A+DPTR; CJNE Rn,#64h,rel;
+ AJMP/NOP...; LCALL 0000h; JMP @A+DPTR; CJNE Rn+1,#64h,rel; NOP/MOV R5,A;
+ AJMP; DEC R7; XCH A,R1; (02/F8 suffix). The byte sequence BA,BB,BC,BD,BE,BF
+ is CJNE R2..R7 opcodes in order, compare value always 64h, rel byte is the
+ next field (81/00/FF...). As code this is a dispatch/check fragment pattern
+ (service call -> indirect dispatch -> register-range check); as records it
+ reads [12 00 xx][73][Rn 64][...]. Either way the FIELD STRUCTURE is:
+   tag12, u16 service/bank id (0000/0010/0020/0030 - LCALL histogram:
+   0000 x1918, 0020 x306, 0010 x277, 0030 x105, 0040 x47 raw),
+   tag73 (JMP @A+DPTR), reg-check byte (BA..BF = R2..R7) + constant 64h,
+   then a short body fragment ending in a 2-byte suffix (02 F8 / 04 F8 /
+   C6 F6 / C8 F6 - incrementing first byte).
+ Caution: decode from 0x822 desyncs by ~0x852 (CJNE rel lands mid-insn,
+ AJMP 0827 lands mid-LCALL) - i.e. in this region the units are entered at
+ offsets other than unit start (dispatch targets), or are VM-style records;
+ do NOT trust unit-start linear decode beyond ~10 instructions here.
+ The following sub-region (0x87C+) decodes as repeating
+   INC R7 (0F); MOV direct,R0 (88 xx); MOVX @R0,A (F2); AJMP xx (81 xx)
+ with xx = 01,41,02,00,12,10,22,20,... (two interleaved +0x10 counters) -
+ again fragment/data ambiguity; AJMP targets under mapping B land in the
+ same fragment web. Treat as generated init/dispatch fragments, not as a
+ function.
+
+Recursive-disassembly validation attempted (mapping B, seed cand+0x2096,
+600-insn cap, following fallthrough+rel8+AJMP+LCALL/LJMP): traversal does
+NOT stay in one function - it spreads over cand+0x100..0xFF82 because
+fragments fall through into neighbours and tail-calls fan out to dozens of
+shared fragments + page-0 "LCALL" targets. Terminators in first 600 insns:
+LJMP-tail x5, RET/RETI x4, JMP@A+DPTR x5 - i.e. almost every path exits via
+tail-call/dispatch within ~30 insns. This confirms fragment-web structure
+and that "a few hundred instructions of sane register usage" as a single
+function does not exist in this image; sanity is per-fragment only.
+
+===================================================================================
+4. DISPATCH TEMPLATE DECODE (summary answer to job item 3)
+===================================================================================
+The repeating ~25-30 B blocks are per-event generated handler fragments
+(and their embedded dispatch data), NOT a single command-dispatch table
+and NOT the host mailbox protocol. Structure per fragment (0x2000 type):
+  head:    1E 03 (DEC R6; RR A) [variant: 1E 01 / 03 1E...] - index/rotate
+  jump:    AJMP to shared fragment (2KB-page) e.g. 01 40 / 61 46
+  body:    short ALU/bit-test sequence: ANL A,#F0h (54 F0); ANL A,R1 (59);
+           ANL C,/00h (B0 00); JNC +4 (50 04); JBC bit,+58h (10 xx 58) x2
+           (bit xx varies per instance: SFR/RAM bit tested);
+           MOV FFh,@Ri / MOV FFh,Rn (86/87/88/89 FF); MOVX A,@R0/@R1 (E2/E3)
+  tail:    PUSH direct (C0 xx, xx = saved variable); LJMP common (02 4F60 /
+           02 5522 / 02 6122 / 02 6172 - only ~4 distinct tail targets in
+           0x2096..0x2300, all < 8000h common area under either mapping).
+Variants substitute sub-fragments (e.g. "90 B0 00 MOV DPTR,#B000h; B2 00 CPL"
+vs "59 00 B0 00", "70 5D 00 5F 84 5D 44 5F" = JNZ/MOV R5,A/NOP/MOV R7,A/DIV AB/
+MOV R5,A/ORL A,#5Fh before LJMP 5522h). Between fragments sit data segments
+(e.g. 61 02 61 32 4C 40 55 30 4C 40 61 40 4C 02 61 22) that decode falsely as
+AJMP/JC/JNB - treat as dispatch tables (entries plausibly AJMP-encoded
+handler pointers under mapping B: 2402/2432/2440... file).
+At 0x800 the same generator emits the LCALL-service/JMP@A+DPTR/CJNE#64h
+variant (sec.3). No template references mailbox offsets 0xFA/0x4E/0xAE/0xA8
+as immediates in any alignment (prior sec.3, reconfirmed: raw searches for
+74 FA, B4 FA, F5 AE, E5 AE, 75 xx FA/55, 90 xxAE all zero except alignment
+coincidences). The FAh in OEM init pairs (cand+0x15138 area) is a register
+address in data. Host cmd 0xFA / status 0x4E therefore remain a BIOS-side
+protocol whose EC-side consumer, if any, is inside the opaque fragment/
+dispatch mechanism (or CORE interpreter not present as compiled code) -
+NOT decodable from templates. This strengthens the prior conclusion:
+no host-writable duty/mode consumer is reachable by static decoding.
+
+===================================================================================
+5. ENTRY POINT - RANKED CANDIDATES (no confident identification)
+===================================================================================
+Exhaustive negatives: no LJMP-at-PC0 vector under mapping A or B; no vector
+table; no MOV SP/IE/PSW idiom in ANY encoding (sec.2); header-field values
+as entry PCs (004E, 0388, 00E0, 0560, 0324, 07DE - decoded 14 insns each
+under both mappings) show no startup pattern (movimm ~0, no SFR writes).
+Candidates, ranked:
+ [1] cand+0x176 (PC0x0076 under B) - first fragment after copyright string
+     at payload start. Decode: 97 SUBB A,@R1; 01 71 AJMP 0071h; 05 00 INC 00h;
+     00 00; C0 78 PUSH 78h; 50 00 JNC $; 50 18 JNC +18h; 10 B0 5A JBC B0h,+5Ah;
+     FF 0F 07 82 17 60 90 32(RETI)... AJMP 0071h under B targets cand+0x171
+     (two NOPs before this fragment) - self-consistent as a fragment entry,
+     RETI-terminated fragment suggests ISR/dispatch entry. Confidence: LOW.
+     It is simply the first fragment; nothing marks it as reset.
+ [2] cand+0x100 / PC0 (under B) or cand+0x000 / PC0 (under A) - reset-vector
+     positions by architecture, but contents are the u16 table (B:
+     04 00 0A 00 7F 00 01 00 94 0E 70 00 01 00 E4 0E 14 00 C0 10 00 5A 14 00
+     90 00 14 00 80 20 B0 26 10 01 14 00 80 00 70 00 03 00 D4 49 14 00 A0 10
+     10 00 E0 00 46 00 + string) / header fields (A: 78 16 ... 02 01 00
+     LJMP 0100h at +0x0A spanning header fields - almost certainly coincidental).
+     Executed literally, B/PC0 decode reaches AJMP 0000h (self) within
+     6 instructions - a hang, not startup. Confidence: VERY LOW as code;
+     HIGH that this page is a data/directory page (u16LE values incl.
+     0x0E94, 0x0EE4 - file offsets in fragment area - and 0x0014 x4, 0x0001 x2).
+ [3] Boot-ROM vector to a fixed flash address not identifiable from image
+     (chip-internal boot code sets SP/IE, reads OEM init table at
+     cand+0x150F8, jumps to CORE/fragment dispatcher). Confidence: MODERATE
+     as a mechanism (it is the only model consistent with zero SFR-setup
+     idioms + table-driven init pairs), but the jump target cannot be
+     determined statically from this image alone.
+Honest bottom line: THERE IS NO FINDABLE RESET VECTOR IN THIS IMAGE under
+either PC mapping. Entry point = unresolved; ranked [1] > [3] > [2] above,
+all low confidence. Do not build tooling that assumes PC0 execution.
+
+===================================================================================
+6. POINTER TABLES & OEM DATA (context for correct disassembly)
+===================================================================================
+cand+0x149D0..0x15000: u32LE-ish entries, runs of defaults
+ (0x000101E9, 0x000102A8, 0x00010150 repeated), then structured groups
+ (03 F2 FF 00 / 04 F2 FF 00 / 05 F2 FF 00 / 13 F2 FF 00... at 0x14A90;
+  10 F0 FF 00... at 0x14B10), then ascending values 0x0003551E...0x0003569C
+ (increments 0x0C-0x24 - fragment-sized steps) and 0x00013A08/0x00014850...
+ ascending into the fragment region just before the table (0x14850,0x14867,
+ 0x1487E...). A decode-tiling spot check (20 insns from target, A=file vs
+ B=file+100) marginally favored A for 0x14850 (RET/LJMP terminator at +~19B
+ vs none) and was inconclusive elsewhere (A5 is too rare to discriminate).
+ Treat this area as CORE/OEM directory data: parse as data records, do not
+ disassemble. Thermal/init/string tables at 0x15000+ likewise (prior sec.4
+ values stand). High-entropy block 0x15C00..0x15D7F: unidentified packed
+ data - exclude from code disassembly.
+
+===================================================================================
+7. BIOS FLasher CHECK (why bank order cannot be recovered there)
+===================================================================================
+PE image at ROM 0x3D5308 (prior "ECSPI PEI stub") disassembled: .text is
+0x6D bytes - a generic PEI entry (call [ecx+24h] with 0xFFFD5608) plus a
+helper that reads PCI vendor ID (cmp word [ebp-4],8086h - Intel) via
+pushes 0x1F0000/0x1F0082/0xC00. No EC-blob pointer, no header-field parsing,
+no SPI block ordering is present in this module. It does not define EC
+flash bank order. (Module name fragment "Peim" at ROM 0x3D5290.)
+
+===================================================================================
+8. HOW TO DISASSEMBLE THE REST (prescription)
+===================================================================================
+1. Work in file offsets; convert to PC as PC = file - 0x100 (mapping B,
+   favored 86% AJMP-boundary evidence) but keep A (PC=file) as alternate
+   hypothesis when interpreting absolute LJMP/LCALL targets - they differ
+   by exactly 0x100 and both land in fragment-dense areas.
+2. Do NOT linear-sweep. Disassemble per-fragment: seeds = (a) addresses
+   immediately after LJMP tail-calls (02 xx xx) in tiled decodes,
+   (b) AJMP targets under mapping B, (c) entries following RET/RETI bytes
+   that terminate validated fragments. Stop linear decode at LJMP/RET/RETI
+   or at segment breaks ("61 02 61 32 4C..."-type data); mark those data.
+3. Treat cand+0x176..~0x14800 as fragment+data web (sec.3), cand+~0x14800..
+   0x16804 as data (pointer tables, init pairs, thermal curves, strings,
+   packed block at 0x15C00). Expect ~30-byte fragment granularity everywhere
+   in the code area; "functions" are fragment graphs via AJMP/LJMP tails,
+   not contiguous compiled code.
+4. Mailbox/duty: templates contain no EC-RAM-offset immediates (AE/A8/94/95/
+   4E/FA) in any alignment - do not expect to find the BIOS 0xFA/0x4E handler
+   by disassembly. Fan control remains ROM-table-driven (prior sec.4/5).
+5. To resolve entry/banking definitively, next evidence must come from
+   outside this image: ITE part number/datasheet boot-ROM behavior, or the
+   DXE EC-flash driver that actually writes cand+0x100.. to EC SPI (the
+   PEI stub checked here does not). Static work on this blob alone has
+   reached its limit: layout = linear flash stream, mapping B favored,
+   entry = no reset vector present (ranked candidates sec.5).
+
+Artifacts: analysis scripts in %TEMP%\opencode\re\work2\ (rec34, transforms,
+targets, boundary_test, ljmp_targets, thumb_test, sfr_search, stubtile,
+longdecode, mapping_test/2/3, final_tests, find_core, recursive,
+pairswap_check, blockstarts, ptrtable, pei_dis). Repo untouched.
