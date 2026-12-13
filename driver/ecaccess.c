@@ -26,11 +26,23 @@
 
 #define IOCTL_EC_READ  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_EC_WRITE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_SMM_CALL CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 typedef struct _EC_WRITE_REQUEST {
     UCHAR Offset;
     UCHAR Value;
 } EC_WRITE_REQUEST, *PEC_WRITE_REQUEST;
+
+typedef struct _SMM_CALL_REQUEST {
+    UINT32 Eax;
+    UINT32 Ebx;
+    UINT32 Ecx;
+    UINT32 Edx;
+} SMM_CALL_REQUEST, *PSMM_CALL_REQUEST;
+
+/* Implemented in smmcall.asm: presets EAX/EBX/ECX/EDX, triggers SW SMI via
+ * APMC port 0xB2 (AL), stores resulting EAX/EBX/ECX/EDX to OutRegs. */
+VOID SmmTrigger(UINT32 Eax, UINT32 Ebx, UINT32 Ecx, UINT32 Edx, PUINT32 OutRegs);
 
 /* Wait until (status & Mask) == Expected, or timeout (ms). */
 static NTSTATUS EcWaitStatus(UCHAR Mask, UCHAR Expected, ULONG TimeoutMs)
@@ -136,6 +148,24 @@ static NTSTATUS EcDeviceControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             if (NT_SUCCESS(status)) {
                 info = sizeof(EC_WRITE_REQUEST);
             }
+        } else {
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        break;
+
+    case IOCTL_SMM_CALL:
+        if (buffer != NULL && inputLength >= sizeof(SMM_CALL_REQUEST) &&
+            outputLength >= sizeof(SMM_CALL_REQUEST)) {
+            PSMM_CALL_REQUEST request = (PSMM_CALL_REQUEST)buffer;
+            SMM_CALL_REQUEST input = *request;
+            UINT32 outRegs[4] = { 0, 0, 0, 0 };
+            SmmTrigger(input.Eax, input.Ebx, input.Ecx, input.Edx, outRegs);
+            request->Eax = outRegs[0];
+            request->Ebx = outRegs[1];
+            request->Ecx = outRegs[2];
+            request->Edx = outRegs[3];
+            status = STATUS_SUCCESS;
+            info = sizeof(SMM_CALL_REQUEST);
         } else {
             status = STATUS_BUFFER_TOO_SMALL;
         }

@@ -16,6 +16,7 @@ if (-not ('EcNative.Kernel32' -as [type])) {
 
 $script:IOCTL_EC_READ  = 0x00222000
 $script:IOCTL_EC_WRITE = 0x00222004
+$script:IOCTL_SMM_CALL = 0x00222008
 $script:EcHandle = [IntPtr]::Zero
 
 function Open-EcDevice {
@@ -54,6 +55,36 @@ function Write-EcByte {
     $ok = [EcNative.Kernel32]::DeviceIoControl($Handle, $script:IOCTL_EC_WRITE, $inBuf, 2, $null, 0, [ref]$returned, [IntPtr]::Zero)
     if (-not $ok) {
         throw "EC write failed at offset 0x$($Offset.ToString('X2')) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+    }
+}
+
+function Invoke-SmmCall {
+    # Triggers a software SMI via the driver (presets EAX/EBX/ECX/EDX, writes
+    # AL to APMC port 0xB2). Returns the register values after RSM.
+    # WARNING: an unmatched/garbage command can hang SMM. Server-side (BIOS)
+    # handlers are dispatched by full EAX value (i8k: 0x??A3 commands).
+    param(
+        [Parameter(Mandatory)][IntPtr]$Handle,
+        [Parameter(Mandatory)][uint32]$Eax,
+        [uint32]$Ebx = 0,
+        [uint32]$Ecx = 0,
+        [uint32]$Edx = 0
+    )
+    $buf = New-Object byte[] 16
+    [BitConverter]::GetBytes([uint32]$Eax).CopyTo($buf, 0)
+    [BitConverter]::GetBytes([uint32]$Ebx).CopyTo($buf, 4)
+    [BitConverter]::GetBytes([uint32]$Ecx).CopyTo($buf, 8)
+    [BitConverter]::GetBytes([uint32]$Edx).CopyTo($buf, 12)
+    $returned = 0
+    $ok = [EcNative.Kernel32]::DeviceIoControl($Handle, $script:IOCTL_SMM_CALL, $buf, 16, $buf, 16, [ref]$returned, [IntPtr]::Zero)
+    if (-not $ok) {
+        throw "SMM call EAX=0x$($Eax.ToString('X')) failed (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+    }
+    return [pscustomobject]@{
+        Eax = [BitConverter]::ToUInt32($buf, 0)
+        Ebx = [BitConverter]::ToUInt32($buf, 4)
+        Ecx = [BitConverter]::ToUInt32($buf, 8)
+        Edx = [BitConverter]::ToUInt32($buf, 12)
     }
 }
 

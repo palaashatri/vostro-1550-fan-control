@@ -23,7 +23,9 @@ $msvcLib = "$msvcRoot\lib\x64"
 
 $src = Join-Path $PSScriptRoot 'ecaccess.c'
 $obj = Join-Path $PSScriptRoot 'ecaccess.obj'
+$asmObj = Join-Path $PSScriptRoot 'smmcall.obj'
 $sys = Join-Path $PSScriptRoot 'ecaccess.sys'
+$ml64 = "$msvcRoot\bin\Hostx64\x64\ml64.exe"
 
 Write-Host "SDK/WDK version: $sdkVer"
 Write-Host "MSVC: $msvcRoot"
@@ -31,7 +33,10 @@ Write-Host "MSVC: $msvcRoot"
 & $cl /nologo /c /kernel /GS- /D_AMD64_ /DAMD64 /D_WIN64 "/I$kmInc" "/I$sharedInc" "/I$msvcInc" "/I$ucrtInc" $src "/Fo$obj"
 if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
 
-& $link /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry "/OUT:$sys" "/LIBPATH:$kmLib" "/LIBPATH:$ucrtLib" "/LIBPATH:$msvcLib" $obj ntoskrnl.lib hal.lib wdm.lib BufferOverflowK.lib
+& $ml64 /nologo /c /Fo$asmObj (Join-Path $PSScriptRoot 'smmcall.asm')
+if ($LASTEXITCODE -ne 0) { throw 'ml64 assemble failed' }
+
+& $link /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry "/OUT:$sys" "/LIBPATH:$kmLib" "/LIBPATH:$ucrtLib" "/LIBPATH:$msvcLib" $obj $asmObj ntoskrnl.lib hal.lib wdm.lib BufferOverflowK.lib
 if ($LASTEXITCODE -ne 0) { throw 'link failed' }
 
 Write-Host "Built $sys"
