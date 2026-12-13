@@ -204,29 +204,55 @@ Findings:
   dispatcher that handles the QSET mailbox is the only Dell SMM service
   this BIOS exposes to the OS.
 
+- **Legacy i8k SMM interface (found in OememSmiCore dispatch table):**
+  15-byte entries `{u8 prefix, u32 cmd (0x??A3), u16 sub, u64 handler}` at
+  RVA `0x130AD`, dispatched by an SW-SMI handler registered for `0xA2`/`0xA3`.
+  Live tests via a new driver IOCTL (preset EAX/EBX/ECX/EDX, imm8
+  `OUT 0xB2, AL` — the DX form clobbers EDX and must not be used):
+  temperature read `0x10A3` returns the exact EC temp in EAX; disable
+  `0x34A3` / enable `0x35A3` engage/release manual mode; set-fan `0x02A3`
+  returns live RPM (~4750) but **never changes fan speed for any argument
+  encoding** (EBX/ECX/EDX bytes 0–2 all tested under load with EC-auto
+  disabled). Static analysis shows why: the handler snapshots the
+  registers, runs an EC MMIO transaction (cmd `0xFA`, mode byte) that
+  copies the window in/out, but never writes the level into the
+  transaction window — effectively a stub.
+- **EC MMIO window (`0xFE801001`, mapped in driver):** direct pokes and
+  full transaction replication (cmd `0xFA` + mode 4, status poll at
+  `+0x4E` — EC accepts every transaction, `0x55` seen) at every offset
+  `0x01`–`0x7E`, in both auto and manual modes: zero tach response.
+  The window's live area is only `0x00`–`0x1F`; the rest reads `0x00`/`0xFF`.
+
 ### Final conclusion
 
-Three independent control surfaces were investigated exhaustively:
+Four independent control surfaces were investigated exhaustively:
 (1) Dell SMBIOS tokens — implemented, but contain **no fan token** on
 BIOS A06 (16 Setup bitfields + 4 specials, all tested); (2) raw EC
 registers — **no writable setpoint/mode register exists** (every
 candidate is a firmware-owned mirror/counter/snapshot, proven by
-cold/hot capture + guarded write-probes); (3) SX11 mailbox subcommands —
-info/status only. **Fan speed cannot be overridden from the OS on this
-machine/BIOS combination.** The tray app therefore remains a monitor
-(EC temperature, tach, live EC grid) with the slider disabled by design.
-`DellSmi.ps1` retains the libsmbios-token implementation (with the
-bounds-check guard) for other BIOSes that do implement fan tokens.
+cold/hot capture + guarded write-probes + a ~200-offset sweep);
+(3) SX11 mailbox subcommands — info/status only; (4) legacy i8k SMM —
+interface works (temp reads exact, manual-mode engage/release succeed)
+but the set-fan handler never transmits a level to the EC, and direct
+MMIO window transactions replicating the BIOS's own protocol have no
+effect at any offset. **Fan speed cannot be overridden from the OS on
+this machine/BIOS combination.** The tray app therefore remains a
+monitor (EC temperature, tach, live EC grid) with the slider disabled
+by design. `DellSmi.ps1` retains the libsmbios-token implementation
+(with the bounds-check guard) for other BIOSes that do implement
+fan tokens.
 
 ### Freeze incident (token write test, 2026-12-13)
 
 A batched elevated script (18 token reads at selectors 1/2, then token
 writes: override-enable `0x02FD`, level `0x0335`, restore auto) hard-froze
 the machine (SMM-level hang: screen/mouse dead, forced power-off required).
-The log was lost to filesystem cache on the forced reboot, so the exact
-offending call is unknown - candidates are an untested (token, selector 1)
-read or the first token write. Post-reboot the EC/fan are healthy (auto
-control restored by power cycle) and no persistent damage was observed.
+The log was lost to filesystem cache on the forced reboot. Root cause was
+later proven statically: the class-1 write handlers index the token bank
+table by raw Input1 with **no bounds check**, so writing libsmbios token
+`0x02FD` read entry #765 out of bounds inside SMM and hung it. Post-reboot
+the EC/fan are healthy (auto control restored by power cycle) and no
+persistent damage was observed.
 
 **Revised protocol:** one SMI call per elevated run, "about to call …"
 flushed to disk *before* the call, user present with finger on the power
@@ -238,18 +264,12 @@ extraction → Ghidra on the SMM handler → token dispatch table).
 
 ## 4. Conclusion / next experiments
 
-1. ~~Run the class/selector variant probe~~ **Done:** selector 0 is rejected
-   (−1) on this BIOS; selectors 1 and 2 read successfully (status 0,
-   Output2 = 15, Output3 = 0, Output4 = 15 for `0x02FD`/`0x0332`); class 2
-   and Info class 17 return −2. Token *reads* work with selector 1/2.
-   Token *writes* are unproven and one batched write test froze the machine
-   (see above) - proceed one call at a time, or RE the SMM module first.
-2. If a read variant succeeds: set each fan token once, watch EC tach
-   `0x94/0x95` and temp `0xA8` to build this machine's percent→token table
-   (replace the DellFanManagement defaults in `DellSmi.ps1` if they differ),
-   then verify persistence, the 85 °C guard, and restore-on-exit.
-3. If token reads are truly unsupported: resume the EC hunt with a true
-   cold capture (machine completely idle) to contrast fan-off vs fan-on
-   EC RAM, looking for a mode/setpoint register; or probe the SMM `0x79`
-   mailbox service subcommands (used by `GINT`/`GINF`) for an EC-write
-   service - carefully, one subcommand at a time.
+All planned experiments are complete (see the numbered findings above):
+token protocol decoded and bounds-checked, freeze root-caused statically,
+EC cold/hot hunt done, SX11 subcommands enumerated, i8k SMM interface
+tested live across every register encoding, and the EC MMIO window
+probed directly and via replicated transactions. No OS-accessible fan
+override exists on this BIOS. Future options, if ever revisited:
+reverse-engineer the EC firmware binary itself (8051 code in the SPI
+image) to learn how it computes duty and whether any unused command
+exists — a multi-day effort with uncertain payoff.
