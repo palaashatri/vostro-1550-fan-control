@@ -17,6 +17,8 @@ if (-not ('EcNative.Kernel32' -as [type])) {
 $script:IOCTL_EC_READ  = 0x00222000
 $script:IOCTL_EC_WRITE = 0x00222004
 $script:IOCTL_SMM_CALL = 0x00222008
+$script:IOCTL_MMIO_READ  = 0x0022200C
+$script:IOCTL_MMIO_WRITE = 0x00222010
 $script:EcHandle = [IntPtr]::Zero
 
 function Open-EcDevice {
@@ -86,6 +88,57 @@ function Invoke-SmmCall {
         Ecx = [BitConverter]::ToUInt32($buf, 8)
         Edx = [BitConverter]::ToUInt32($buf, 12)
     }
+}
+
+function Read-MmioByte {
+    param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][int]$Offset)
+    $inBuf = [BitConverter]::GetBytes([uint16]$Offset)
+    $outBuf = New-Object byte[] 3
+    $returned = 0
+    $ok = [EcNative.Kernel32]::DeviceIoControl($Handle, $script:IOCTL_MMIO_READ, $inBuf, 2, $outBuf, 3, [ref]$returned, [IntPtr]::Zero)
+    if (-not $ok) { throw "MMIO read failed off=$Offset (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+    return $outBuf[2]
+}
+
+function Write-MmioByte {
+    param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][int]$Offset, [Parameter(Mandatory)][byte]$Value)
+    $inBuf = New-Object byte[] 8
+    [BitConverter]::GetBytes([uint16]$Offset).CopyTo($inBuf, 0)
+    [BitConverter]::GetBytes([uint16]1).CopyTo($inBuf, 2)
+    $inBuf[4] = $Value
+    $returned = 0
+    $ok = [EcNative.Kernel32]::DeviceIoControl($Handle, $script:IOCTL_MMIO_WRITE, $inBuf, 8, $null, 0, [ref]$returned, [IntPtr]::Zero)
+    if (-not $ok) { throw "MMIO write failed off=$Offset (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+}
+
+function Invoke-EcTxn {
+    # Replicates the BIOS SMM EC-transaction: write mode@+2, cmd@+0, poll status@+0x4E (0x55 -> 0).
+    param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][byte]$Cmd, [Parameter(Mandatory)][byte]$Mode)
+    Write-MmioByte -Handle $Handle -Offset 2 -Value $Mode
+    Write-MmioByte -Handle $Handle -Offset 0 -Value $Cmd
+    $deadline = (Get-Date).AddMilliseconds(600)
+    $saw = $false
+    while ((Get-Date) -lt $deadline) {
+        if ((Read-MmioByte -Handle $Handle -Offset 0x4E) -eq 0x55) { $saw = $true; break }
+        Start-Sleep -Milliseconds 5
+    }
+    $deadline = (Get-Date).AddMilliseconds(2000)
+    while ((Get-Date) -lt $deadline) {
+        if ((Read-MmioByte -Handle $Handle -Offset 0x4E) -eq 0) { break }
+        Start-Sleep -Milliseconds 5
+    }
+    return $saw
+}
+
+function Set-EcFanState {
+    # EC cmd 0x2E mode 1: window[3]=fan#, window[4]=state. States (tach94 plateau):
+    #   0=off(255)  3=slow(197)  1=mid(163)  2=high(102)   (4+ also map to slow)
+    # Pre-syncs with cmd 0xFA mode 4 like the BIOS handler, then latches via 0x2E.
+    param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][byte]$State, [byte]$Fan = 0)
+    Invoke-EcTxn -Handle $Handle -Cmd 0xFA -Mode 4 | Out-Null
+    Write-MmioByte -Handle $Handle -Offset 3 -Value $Fan
+    Write-MmioByte -Handle $Handle -Offset 4 -Value $State
+    Invoke-EcTxn -Handle $Handle -Cmd 0x2E -Mode 1 | Out-Null
 }
 
 function Read-EcAll {

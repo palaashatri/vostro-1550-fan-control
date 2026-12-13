@@ -1,9 +1,10 @@
 # EcFanControl.ps1 - tray application for laptop fan control.
 # Backends (see fan-config.json "Backend"):
-#   auto    - Dell SMBIOS tokens (DellSmi.ps1) if available, else EC registers
+#   auto    - Dell SMBIOS tokens, else EC MMIO window (cmd 0x2E states), else EC registers
 #   dellsmi - Dell SMBIOS tokens only (official BIOS interface, BDat/BFn WMI)
+#   ecmmio  - EC MMIO window via ecaccess.sys (SMI disable + cmd-0x2E states; Vostro 1550)
 #   ec      - raw EC registers via ecaccess.sys (needs FanDutyOffset mapped)
-# Requires: elevated PowerShell (EC device and Dell WMI are admin-only).
+# Requires: driver loaded; elevated PowerShell recommended (SMI/WMI paths).
 #
 # Tray icon: single click -> quick slider popup, double click -> full dashboard,
 # right click -> context menu.
@@ -46,8 +47,9 @@ $script:handle  = $null
 $script:manual  = $false
 $script:targetPercent = $null
 $script:suppressSlider = $false
-$script:backend = $null          # resolved at startup: 'ec' or 'dellsmi'
+$script:backend = $null          # resolved at startup: 'ec', 'dellsmi' or 'ecmmio'
 $script:appliedLevelPercent = $null
+$script:ecManualEngaged = $false
 $script:lastDump = New-Object int[] 256
 for ($i = 0; $i -lt 256; $i++) { $script:lastDump[$i] = -2 }
 
@@ -62,6 +64,16 @@ function Connect-Device {
 }
 
 function Get-FanPercent {
+    if ($script:backend -eq 'ecmmio') {
+        if ($null -ne $script:appliedLevelPercent) { return $script:appliedLevelPercent }
+        try {
+            $tach = Read-EcByte -Handle $script:handle -Offset ([byte]0x94)
+            if ($tach -ge 250) { return 0 }
+            if ($tach -ge 180) { return 25 }
+            if ($tach -ge 130) { return 50 }
+            return 100
+        } catch { return $null }
+    }
     if ($script:backend -eq 'dellsmi') {
         try {
             $rpm = Get-DellFanRpm
@@ -80,6 +92,22 @@ function Get-FanPercent {
 
 function Write-FanDuty {
     param([int]$Percent)
+    if ($script:backend -eq 'ecmmio') {
+        try {
+            if (-not $script:ecManualEngaged) {
+                Invoke-SmmCall -Handle $script:handle -Eax 0x34A3 -Ebx 0 -Ecx 0 -Edx 0 | Out-Null
+                $script:ecManualEngaged = $true
+            }
+            $state = if ($Percent -le 0) { 0 } elseif ($Percent -le 40) { 3 } elseif ($Percent -le 75) { 1 } else { 2 }
+            $snap = switch ($state) { 0 { 0 } 3 { 25 } 1 { 50 } 2 { 100 } }
+            Set-EcFanState -Handle $script:handle -State ([byte]$state)
+            $script:appliedLevelPercent = $snap
+            Set-Status "Manual: $Percent% (EC state $state)"
+        } catch {
+            Set-Status "EC MMIO write failed: $($_.Exception.Message)"
+        }
+        return
+    }
     if ($script:backend -eq 'dellsmi') {
         try {
             $nearest = $script:FanPercentToToken.Keys | Sort-Object { [math]::Abs($_ - $Percent) } | Select-Object -First 1
@@ -114,14 +142,14 @@ function Write-FanDuty {
 $manualTimer = New-Object System.Windows.Forms.Timer
 $manualTimer.Interval = 700
 $manualTimer.add_Tick({
-    if ($script:backend -eq 'dellsmi') { return }
+    if ($script:backend -in 'dellsmi', 'ecmmio') { return }
     if ($null -ne $script:targetPercent) { Write-FanDuty -Percent $script:targetPercent }
 })
 $manualTimer.Start()
 
 function Apply-FanPercent {
     param([int]$Percent)
-    if ($script:backend -eq 'dellsmi') {
+    if ($script:backend -in 'dellsmi', 'ecmmio') {
         $script:targetPercent = $Percent
         $script:manual = $true
         Write-FanDuty -Percent $Percent
@@ -134,6 +162,19 @@ function Apply-FanPercent {
 }
 
 function Set-FanAuto {
+    if ($script:backend -eq 'ecmmio') {
+        $script:targetPercent = $null
+        $script:appliedLevelPercent = $null
+        try {
+            Invoke-SmmCall -Handle $script:handle -Eax 0x35A3 -Ebx 0 -Ecx 0 -Edx 0 | Out-Null
+            $script:manual = $false
+            $script:ecManualEngaged = $false
+            Set-Status 'Fan: automatic (EC control)'
+        } catch {
+            Set-Status "EC auto-restore failed: $($_.Exception.Message)"
+        }
+        return
+    }
     if ($script:backend -eq 'dellsmi') {
         $script:targetPercent = $null
         $script:appliedLevelPercent = $null
@@ -177,6 +218,14 @@ function Resolve-Backend {
             $script:fanMapped = $true
             return 'Backend: Dell SMBIOS tokens (forced, probe failed - writes may fail)'
         }
+    }
+    if ($want -ne 'ec' -and $null -ne $script:handle) {
+        try {
+            $null = Read-MmioByte -Handle $script:handle -Offset 0x10
+            $script:backend = 'ecmmio'
+            $script:fanMapped = $true
+            return 'Backend: EC MMIO window (cmd 0x2E states)'
+        } catch { }
     }
     if ($script:fanMapped) {
         $script:backend = 'ec'
@@ -424,8 +473,12 @@ $uiTimer.add_Tick({
     $temp = Get-CpuTemperatureC
     $lblTemp.Text = "CPU temp (ACPI):  $(if ($null -ne $temp) { "$temp C" } else { 'n/a' })"
 
+    $ecTempC = $null
     if ($null -ne $config.TempOffset) {
-        try { $lblEcTemp.Text = "CPU temp (EC):     $((Read-EcByte -Handle $script:handle -Offset ([byte]$config.TempOffset))) C" }
+        try {
+            $ecTempC = Read-EcByte -Handle $script:handle -Offset ([byte]$config.TempOffset)
+            $lblEcTemp.Text = "CPU temp (EC):     $ecTempC C"
+        }
         catch { $lblEcTemp.Text = 'CPU temp (EC):     read error' }
     } else { $lblEcTemp.Text = 'CPU temp (EC):     not mapped' }
 
@@ -441,9 +494,12 @@ $uiTimer.add_Tick({
     $lblDuty.Text = if ($null -ne $pct) { "Duty: $pct%" } else { 'Duty: n/a' }
 
     # safety guard: force auto if the CPU gets too hot while in manual mode
-    if ($script:manual -and $null -ne $temp -and $temp -ge 85) {
+    # (EC temp works non-elevated; ACPI temp needs admin)
+    $guardTemp = $temp
+    if ($null -ne $ecTempC -and ($null -eq $guardTemp -or $ecTempC -gt $guardTemp)) { $guardTemp = $ecTempC }
+    if ($script:manual -and $null -ne $guardTemp -and $guardTemp -ge 85) {
         Set-FanAuto
-        $tray.ShowBalloonTip(3000, 'EC Fan Control', "CPU at $temp C - fan returned to automatic.", [System.Windows.Forms.ToolTipIcon]::Warning)
+        $tray.ShowBalloonTip(3000, 'EC Fan Control', "CPU at $guardTemp C - fan returned to automatic.", [System.Windows.Forms.ToolTipIcon]::Warning)
     }
 
     # refresh the EC grid only while the dashboard is visible
@@ -517,8 +573,9 @@ $tray.add_DoubleClick({
 })
 
 # ------------------------------------------------------------------ start --
+$connected = Connect-Device
 $backendMsg = Resolve-Backend
-if (Connect-Device) {
+if ($connected) {
     Set-Status "$backendMsg; driver connected."
 } else {
     Set-Status "$backendMsg; driver NOT connected - EC sensors/grid unavailable."

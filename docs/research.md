@@ -252,13 +252,17 @@ candidate is a firmware-owned mirror/counter/snapshot, proven by
 cold/hot capture + guarded write-probes + a ~200-offset sweep);
 (3) SX11 mailbox subcommands — info/status only; (4) legacy i8k SMM —
 interface works (temp reads exact, manual-mode engage/release succeed,
-set-fan latches manual-off) but no non-zero duty is reachable: the
-handler never transmits a level to the EC, direct MMIO window
-transactions replicating the BIOS's own protocol have no effect at any
-offset, and the EC firmware itself computes duty from internal ROM
-tables with no host-writable field. **Fan speed cannot be overridden
-from the OS on this machine/BIOS combination** (only off/auto via SMI,
-which is not a usable slider). The tray app therefore remains a
+set-fan latches manual-off). **Breakthrough (direct MMIO):** issuing
+the EC transaction ourselves — cmd `0xFA` sync (mode 4), then cmd
+`0x2E` mode 1 with window[3]=fan#, window[4]=state — sets real fan
+speeds (tach plateaus: state0=off/255, state3=slow/197, state1=mid/163,
+state2=high/69–102; states ≥4 map to slow). The SMI handler fails only
+because it writes the state bytes after its FA transaction latches
+duty 0; the direct sequence latches correctly and persists. The tray
+app's `ecmmio` backend uses exactly this, snapping the 0–100 slider to
+the four states, with the 85 °C EC-temp guard restoring auto.
+**Fan speed can be overridden from the OS on this machine** — at
+fan-profile granularity (off/slow/mid/high), not continuous duty. The tray app therefore remains a
 monitor (EC temperature, tach, live EC grid) with the slider disabled
 by design. `DellSmi.ps1` retains the libsmbios-token implementation
 (with the bounds-check guard) for other BIOSes that do implement
