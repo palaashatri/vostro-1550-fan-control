@@ -27,6 +27,20 @@
 #define IOCTL_EC_READ  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_EC_WRITE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_SMM_CALL CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_EC_MMIO_READ  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_EC_MMIO_WRITE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+/* AMI EC MMIO window (value of OememSmiCore global at RVA 0x14370). */
+#define EC_MMIO_BASE_ADDR 0xFE801001ULL
+#define EC_MMIO_SIZE      0x200
+
+static PUCHAR g_EcMmio = NULL;
+
+typedef struct _EC_MMIO_REQUEST {
+    USHORT Offset;
+    USHORT Length;
+    UCHAR  Data[1];
+} EC_MMIO_REQUEST, *PEC_MMIO_REQUEST;
 
 typedef struct _EC_WRITE_REQUEST {
     UCHAR Offset;
@@ -153,6 +167,40 @@ static NTSTATUS EcDeviceControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         }
         break;
 
+    case IOCTL_EC_MMIO_READ:
+        if (buffer != NULL && g_EcMmio != NULL &&
+            inputLength >= sizeof(USHORT) && outputLength >= 2) {
+            USHORT offset = *(PUSHORT)buffer;
+            ULONG toCopy = outputLength - 2 < (EC_MMIO_SIZE - offset) ? outputLength - 2 : (EC_MMIO_SIZE - offset);
+            if (offset < EC_MMIO_SIZE && toCopy > 0) {
+                RtlCopyMemory((PUCHAR)buffer + 2, g_EcMmio + offset, toCopy);
+                status = STATUS_SUCCESS;
+                info = 2 + toCopy;
+            } else {
+                status = STATUS_INVALID_PARAMETER;
+            }
+        } else {
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        break;
+
+    case IOCTL_EC_MMIO_WRITE:
+        if (buffer != NULL && g_EcMmio != NULL &&
+            inputLength >= sizeof(EC_MMIO_REQUEST) && inputLength >= 4) {
+            PEC_MMIO_REQUEST request = (PEC_MMIO_REQUEST)buffer;
+            if (request->Offset + request->Length <= EC_MMIO_SIZE &&
+                inputLength >= 4 + (ULONG)request->Length) {
+                RtlCopyMemory(g_EcMmio + request->Offset, request->Data, request->Length);
+                status = STATUS_SUCCESS;
+                info = inputLength;
+            } else {
+                status = STATUS_INVALID_PARAMETER;
+            }
+        } else {
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        break;
+
     case IOCTL_SMM_CALL:
         if (buffer != NULL && inputLength >= sizeof(SMM_CALL_REQUEST) &&
             outputLength >= sizeof(SMM_CALL_REQUEST)) {
@@ -184,6 +232,10 @@ static VOID EcUnload(PDRIVER_OBJECT DriverObject)
     RtlInitUnicodeString(&symLinkName, SYMLINK_NAME);
     IoDeleteSymbolicLink(&symLinkName);
     IoDeleteDevice(DriverObject->DeviceObject);
+    if (g_EcMmio != NULL) {
+        MmUnmapIoSpace(g_EcMmio, EC_MMIO_SIZE);
+        g_EcMmio = NULL;
+    }
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
@@ -214,6 +266,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = EcCreateClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = EcDeviceControl;
     DriverObject->DriverUnload = EcUnload;
+
+    {
+        PHYSICAL_ADDRESS ecMmioPhys;
+        ecMmioPhys.QuadPart = EC_MMIO_BASE_ADDR;
+        g_EcMmio = (PUCHAR)MmMapIoSpace(ecMmioPhys, EC_MMIO_SIZE, MmNonCached);
+    }
+    /* Non-fatal if mapping fails: EC port IOCTLs still work. */
 
     return STATUS_SUCCESS;
 }
