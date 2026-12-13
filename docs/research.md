@@ -176,9 +176,15 @@ Findings:
   for empirical fan tests: index 13 (3-bit, cur 4/5), index 0 (cur 15/15),
   index 2 (cur 0/2), index 8 (cur 0/240), special `0x8000` (cur 1/3).
   Index 13 write test: applied and restored cleanly, tach unchanged —
-  not (immediately) a fan token. Remaining candidates are scripted in
-  `app/dell-token-candidates.ps1` (one call at a time, restore in
-  `finally`, tach monitored).
+  not (immediately) a fan token. Remaining candidates were tested with
+  `app/dell-token-candidates.ps1` (2026-12-13): special `0x8000` write
+  rejected by its handler precondition (readback unchanged); indices
+  0 (15→0), 2 (0→2), 8 (0→128) all applied and restored cleanly with
+  tach pinned at 122/122 throughout. **Conclusion: no token in this
+  BIOS's token service controls the fan.** The 16 bank tokens are Setup
+  bitfields; libsmbios fan tokens are unimplemented. Remaining path:
+  EC register hunt via a true idle cold/hot capture (machine untouched
+  during capture), then guarded probes of any new candidate registers.
 
 ### Freeze incident (token write test, 2026-12-13)
 
