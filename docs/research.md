@@ -128,11 +128,32 @@ level; each level should be verified on this machine by watching EC tach
   fan levels; otherwise it falls back to the EC register backend (currently
   unmapped on this model, slider stays disabled - by design, no blind writes).
 
+### Freeze incident (token write test, 2026-12-13)
+
+A batched elevated script (18 token reads at selectors 1/2, then token
+writes: override-enable `0x02FD`, level `0x0335`, restore auto) hard-froze
+the machine (SMM-level hang: screen/mouse dead, forced power-off required).
+The log was lost to filesystem cache on the forced reboot, so the exact
+offending call is unknown - candidates are an untested (token, selector 1)
+read or the first token write. Post-reboot the EC/fan are healthy (auto
+control restored by power cycle) and no persistent damage was observed.
+
+**Revised protocol:** one SMI call per elevated run, "about to call …"
+flushed to disk *before* the call, user present with finger on the power
+button. No further token writes until the write semantics (notably what
+Input2 must be - reads return Output3 = 0 for every fan token here) are
+understood, ideally by static RE of the BIOS SMM module (the
+`Speedrunlab/reverse-engineer-anything` skill workflow: binwalk/UEFI
+extraction → Ghidra on the SMM handler → token dispatch table).
+
 ## 4. Conclusion / next experiments
 
-1. Run the class/selector variant probe elevated (control token `0x007D`,
-   selectors 0-3, class 2, Info class 17) to decide whether token reads are
-   unsupported on BIOS A06 or just need different addressing. **Pending.**
+1. ~~Run the class/selector variant probe~~ **Done:** selector 0 is rejected
+   (−1) on this BIOS; selectors 1 and 2 read successfully (status 0,
+   Output2 = 15, Output3 = 0, Output4 = 15 for `0x02FD`/`0x0332`); class 2
+   and Info class 17 return −2. Token *reads* work with selector 1/2.
+   Token *writes* are unproven and one batched write test froze the machine
+   (see above) - proceed one call at a time, or RE the SMM module first.
 2. If a read variant succeeds: set each fan token once, watch EC tach
    `0x94/0x95` and temp `0xA8` to build this machine's percent→token table
    (replace the DellFanManagement defaults in `DellSmi.ps1` if they differ),
