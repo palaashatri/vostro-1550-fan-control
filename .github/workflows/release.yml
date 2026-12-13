@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint PowerShell
+        shell: powershell
+        run: ./ci/lint.ps1
+
+      - name: Package
+        shell: powershell
+        run: ./installer/package.ps1 -Version $env:GITHUB_REF_NAME
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

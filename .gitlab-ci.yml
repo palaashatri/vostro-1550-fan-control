@@ -1,0 +1,58 @@
+# GitLab CI/CD for Vostro 1550 Fan Control.
+#
+# Runner requirements:
+#   - lint/package: Windows runner with PowerShell (add the WDK + MSVC toolchain
+#     to build the driver; without it the package ships sources only)
+#   - release: default docker runner (release-cli image)
+#
+# Releases are created from tags matching v*.
+
+stages:
+  - lint
+  - package
+  - release
+
+variables:
+  GIT_DEPTH: "0"
+
+lint:
+  stage: lint
+  tags: [windows]
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ci/lint.ps1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+package:
+  stage: package
+  tags: [windows]
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File installer/package.ps1 -Version "$env:CI_COMMIT_TAG"
+  artifacts:
+    name: "vostro-fan-control-$CI_COMMIT_TAG"
+    paths:
+      - dist/*.zip
+    expire_in: 30 days
+  rules:
+    - if: '$CI_COMMIT_TAG'
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - job: package
+      artifacts: true
+  script:
+    - echo "Creating release $CI_COMMIT_TAG"
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "EC Fan Control $CI_COMMIT_TAG"
+    description: "See CHANGELOG.md in the repository."
+    assets:
+      links:
+        - name: "Installer package (zip)"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/dist/vostro-fan-control-$CI_COMMIT_TAG.zip?job=package"
+  rules:
+    - if: '$CI_COMMIT_TAG'

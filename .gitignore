@@ -1,0 +1,15 @@
+# build outputs
+dist/
+*.obj
+*.sys
+*.cer
+
+# machine-specific runtime files
+app/fan-config.json
+app/discovery/
+discovery/
+
+# editor / OS noise
+.vs/
+.vscode/
+Thumbs.db

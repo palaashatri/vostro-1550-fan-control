@@ -1,0 +1,8 @@
+* text=auto
+*.ps1 text
+*.cmd text
+*.c text
+*.h text
+*.md text
+*.yml text
+*.json text

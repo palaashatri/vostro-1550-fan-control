@@ -1,0 +1,189 @@
+/*
+ * ecaccess.sys - minimal WDM driver that exposes the ACPI Embedded Controller
+ * (I/O ports 0x62/0x66) to user mode for experimentation on a test machine.
+ *
+ * User-mode interface:
+ *   \\.\EcAccess
+ *   IOCTL_EC_READ  - input: 1 byte EC offset;            output: 1 byte value
+ *   IOCTL_EC_WRITE - input: 2 bytes { offset, value }
+ *
+ * The driver implements the standard EC handshake (IBF/OBF) with timeouts.
+ * It does NOT arbitrate with the ACPI EC driver other than that handshake.
+ * Use at your own risk - writing wrong EC registers can hang or damage the EC.
+ */
+
+#include <ntddk.h>
+
+#define DEVICE_NAME  L"\\Device\\EcAccess"
+#define SYMLINK_NAME L"\\DosDevices\\EcAccess"
+
+#define EC_DATA_PORT   ((PUCHAR)0x62)
+#define EC_CMD_PORT    ((PUCHAR)0x66)
+#define EC_STATUS_OBF  0x01
+#define EC_STATUS_IBF  0x02
+#define EC_CMD_READ    0x80
+#define EC_CMD_WRITE   0x81
+
+#define IOCTL_EC_READ  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_EC_WRITE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _EC_WRITE_REQUEST {
+    UCHAR Offset;
+    UCHAR Value;
+} EC_WRITE_REQUEST, *PEC_WRITE_REQUEST;
+
+/* Wait until (status & Mask) == Expected, or timeout (ms). */
+static NTSTATUS EcWaitStatus(UCHAR Mask, UCHAR Expected, ULONG TimeoutMs)
+{
+    LARGE_INTEGER interval;
+    interval.QuadPart = -10 * 1000; /* 1 ms, relative */
+
+    while (TimeoutMs-- > 0) {
+        if ((READ_PORT_UCHAR(EC_CMD_PORT) & Mask) == Expected) {
+            return STATUS_SUCCESS;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &interval);
+    }
+    return STATUS_IO_TIMEOUT;
+}
+
+static NTSTATUS EcRead(UCHAR Offset, PUCHAR Value)
+{
+    NTSTATUS status;
+
+    status = EcWaitStatus(EC_STATUS_IBF, 0, 100);
+    if (!NT_SUCCESS(status)) return status;
+
+    WRITE_PORT_UCHAR(EC_CMD_PORT, EC_CMD_READ);
+
+    status = EcWaitStatus(EC_STATUS_IBF, 0, 100);
+    if (!NT_SUCCESS(status)) return status;
+
+    WRITE_PORT_UCHAR(EC_DATA_PORT, Offset);
+
+    status = EcWaitStatus(EC_STATUS_OBF, EC_STATUS_OBF, 100);
+    if (!NT_SUCCESS(status)) return status;
+
+    *Value = READ_PORT_UCHAR(EC_DATA_PORT);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EcWrite(UCHAR Offset, UCHAR Value)
+{
+    NTSTATUS status;
+
+    status = EcWaitStatus(EC_STATUS_IBF, 0, 100);
+    if (!NT_SUCCESS(status)) return status;
+
+    WRITE_PORT_UCHAR(EC_CMD_PORT, EC_CMD_WRITE);
+
+    status = EcWaitStatus(EC_STATUS_IBF, 0, 100);
+    if (!NT_SUCCESS(status)) return status;
+
+    WRITE_PORT_UCHAR(EC_DATA_PORT, Offset);
+
+    status = EcWaitStatus(EC_STATUS_IBF, 0, 100);
+    if (!NT_SUCCESS(status)) return status;
+
+    WRITE_PORT_UCHAR(EC_DATA_PORT, Value);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EcCreateClose(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EcDeviceControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PIO_STACK_LOCATION stack;
+    PVOID buffer;
+    ULONG inputLength;
+    ULONG outputLength;
+    NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
+    ULONG_PTR info = 0;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    stack = IoGetCurrentIrpStackLocation(Irp);
+    buffer = Irp->AssociatedIrp.SystemBuffer;
+    inputLength = stack->Parameters.DeviceIoControl.InputBufferLength;
+    outputLength = stack->Parameters.DeviceIoControl.OutputBufferLength;
+
+    switch (stack->Parameters.DeviceIoControl.IoControlCode) {
+    case IOCTL_EC_READ:
+        if (buffer != NULL && inputLength >= sizeof(UCHAR) && outputLength >= sizeof(UCHAR)) {
+            UCHAR value = 0;
+            status = EcRead(*(PUCHAR)buffer, &value);
+            if (NT_SUCCESS(status)) {
+                *(PUCHAR)buffer = value;
+                info = sizeof(UCHAR);
+            }
+        } else {
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        break;
+
+    case IOCTL_EC_WRITE:
+        if (buffer != NULL && inputLength >= sizeof(EC_WRITE_REQUEST)) {
+            PEC_WRITE_REQUEST request = (PEC_WRITE_REQUEST)buffer;
+            status = EcWrite(request->Offset, request->Value);
+            if (NT_SUCCESS(status)) {
+                info = sizeof(EC_WRITE_REQUEST);
+            }
+        } else {
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        break;
+    }
+
+    Irp->IoStatus.Status = status;
+    Irp->IoStatus.Information = info;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static VOID EcUnload(PDRIVER_OBJECT DriverObject)
+{
+    UNICODE_STRING symLinkName;
+    RtlInitUnicodeString(&symLinkName, SYMLINK_NAME);
+    IoDeleteSymbolicLink(&symLinkName);
+    IoDeleteDevice(DriverObject->DeviceObject);
+}
+
+NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+{
+    PDEVICE_OBJECT deviceObject = NULL;
+    UNICODE_STRING deviceName;
+    UNICODE_STRING symLinkName;
+    NTSTATUS status;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+
+    RtlInitUnicodeString(&deviceName, DEVICE_NAME);
+    RtlInitUnicodeString(&symLinkName, SYMLINK_NAME);
+
+    status = IoCreateDevice(DriverObject, 0, &deviceName, FILE_DEVICE_UNKNOWN,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &deviceObject);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    status = IoCreateSymbolicLink(&symLinkName, &deviceName);
+    if (!NT_SUCCESS(status)) {
+        IoDeleteDevice(deviceObject);
+        return status;
+    }
+
+    DriverObject->MajorFunction[IRP_MJ_CREATE] = EcCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_CLOSE] = EcCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = EcDeviceControl;
+    DriverObject->DriverUnload = EcUnload;
+
+    return STATUS_SUCCESS;
+}

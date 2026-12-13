@@ -1,0 +1,77 @@
+# EcAccess.ps1 - user-mode helper for the ecaccess.sys kernel driver.
+# Requires: driver loaded (\\.\EcAccess), elevated PowerShell.
+
+if (-not ('EcNative.Kernel32' -as [type])) {
+    Add-Type -Namespace EcNative -Name Kernel32 -MemberDefinition @'
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool DeviceIoControl(IntPtr handle, uint code, byte[] inBuffer, uint inSize, byte[] outBuffer, uint outSize, out uint returned, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr handle);
+'@
+}
+
+$script:IOCTL_EC_READ  = 0x00222000
+$script:IOCTL_EC_WRITE = 0x00222004
+$script:EcHandle = [IntPtr]::Zero
+
+function Open-EcDevice {
+    $h = [EcNative.Kernel32]::CreateFileW('\\.\EcAccess', 0xC0000000, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+    if ($h -eq [IntPtr](-1) -or $h -eq [IntPtr]::Zero) {
+        $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "Cannot open \\.\EcAccess (Win32 error $err). Is the ecaccess driver running and are you elevated?"
+    }
+    $script:EcHandle = $h
+    return $h
+}
+
+function Close-EcDevice {
+    if ($script:EcHandle -ne [IntPtr]::Zero) {
+        [EcNative.Kernel32]::CloseHandle($script:EcHandle) | Out-Null
+        $script:EcHandle = [IntPtr]::Zero
+    }
+}
+
+function Read-EcByte {
+    param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][byte]$Offset)
+    $inBuf = [byte[]]@($Offset)
+    $outBuf = New-Object byte[] 1
+    $returned = 0
+    $ok = [EcNative.Kernel32]::DeviceIoControl($Handle, $script:IOCTL_EC_READ, $inBuf, 1, $outBuf, 1, [ref]$returned, [IntPtr]::Zero)
+    if (-not $ok) {
+        throw "EC read failed at offset 0x$($Offset.ToString('X2')) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+    }
+    return $outBuf[0]
+}
+
+function Write-EcByte {
+    param([Parameter(Mandatory)][IntPtr]$Handle, [Parameter(Mandatory)][byte]$Offset, [Parameter(Mandatory)][byte]$Value)
+    $inBuf = [byte[]]@($Offset, $Value)
+    $returned = 0
+    $ok = [EcNative.Kernel32]::DeviceIoControl($Handle, $script:IOCTL_EC_WRITE, $inBuf, 2, $null, 0, [ref]$returned, [IntPtr]::Zero)
+    if (-not $ok) {
+        throw "EC write failed at offset 0x$($Offset.ToString('X2')) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+    }
+}
+
+function Read-EcAll {
+    param([Parameter(Mandatory)][IntPtr]$Handle)
+    $values = New-Object int[] 256
+    for ($i = 0; $i -lt 256; $i++) {
+        try { $values[$i] = Read-EcByte -Handle $Handle -Offset ([byte]$i) }
+        catch { $values[$i] = -1 }
+    }
+    return $values
+}
+
+function Get-CpuTemperatureC {
+    try {
+        $tz = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Select-Object -First 1
+        return [math]::Round(($tz.CurrentTemperature - 2732) / 10, 1)
+    } catch {
+        return $null
+    }
+}
