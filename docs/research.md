@@ -193,10 +193,30 @@ Findings:
   affect tach — `0x8B` is a free-running counter. **Conclusion: EC RAM
   exposes no writable fan setpoint or mode register on this machine.**
   All candidates are firmware-owned mirrors/counters/snapshots.
-- Last unexplored surface: the SX11 buffer-mailbox SMI service
-  (byte commands `0x7B`/`0x7C`/`0x79`/`0x7D`, subcommands seen in DSDT:
-  `0x04`, `0x06`, `0x0A`, `0x12`, `0x19`, `0x1C`). Its handler module and
-  subcommand semantics (any EC-write subcommand?) remain unexamined.
+- **SX11 buffer-mailbox service** (SMI byte commands `0x7B`/`0x7C`/`0x79`/`0x7D`):
+  all subcommands used by this DSDT were enumerated from the disassembled
+  AML — `0x04`/`0x12` (temperature reads, `GINT`/`GINF`), `0x06` (sleep-state
+  notification, `PSW`), `0x08` (display state, `DSS`), `0x0A` (OS/driver
+  info), `0x19`+arg (backlight level query), `0x1C` (power/AC status word,
+  `ECG1`). None is a fan/EC-write service. A dump-wide search for the
+  handler module (registration immediates, `cmp al,imm8` clusters, token
+  tables) found no candidate beyond chance-level hits; the OememSmiCore
+  dispatcher that handles the QSET mailbox is the only Dell SMM service
+  this BIOS exposes to the OS.
+
+### Final conclusion
+
+Three independent control surfaces were investigated exhaustively:
+(1) Dell SMBIOS tokens — implemented, but contain **no fan token** on
+BIOS A06 (16 Setup bitfields + 4 specials, all tested); (2) raw EC
+registers — **no writable setpoint/mode register exists** (every
+candidate is a firmware-owned mirror/counter/snapshot, proven by
+cold/hot capture + guarded write-probes); (3) SX11 mailbox subcommands —
+info/status only. **Fan speed cannot be overridden from the OS on this
+machine/BIOS combination.** The tray app therefore remains a monitor
+(EC temperature, tach, live EC grid) with the slider disabled by design.
+`DellSmi.ps1` retains the libsmbios-token implementation (with the
+bounds-check guard) for other BIOSes that do implement fan tokens.
 
 ### Freeze incident (token write test, 2026-12-13)
 

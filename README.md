@@ -129,6 +129,14 @@ them automatically: the 0-100 slider snaps to the nearest BIOS fan level,
 "Auto" restores BIOS control, and the 85 °C guard still applies. The EC
 register backend remains as a fallback. Full analysis: `docs/research.md`.
 
+> **Result for BIOS A06 (verified by static RE of the SMM module):** token
+> reads work with selector 0, but this BIOS implements **no libsmbios fan
+> tokens** — its token service exposes 16 Setup-variable bitfields and 4
+> special tokens, none of which controls the fan (all write-tested), and
+> EC RAM contains no writable fan setpoint either. The tray app therefore
+> runs as a monitor on this machine (slider disabled by design, via the
+> safety guard in `DellSmi.ps1`).
+
 ## Usage
 
 ### Discovery
