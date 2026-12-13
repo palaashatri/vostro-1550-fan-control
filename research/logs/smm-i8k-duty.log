@@ -1,0 +1,41 @@
+baseline: temp=74C tach=109/118
+Applying CPU load for 30 s...
+under load: temp=81C tach=102/102
+ABOUT TO CALL disable EAX=0x34A3 EDX=0x0
+  -> EAX=0 (0x0)
+after-disable t+1: temp=82C tach=102/102
+after-disable t+2: temp=67C tach=102/102
+ABOUT TO CALL duty 255 EAX=0x1A3 EDX=0xFF00
+  -> EAX=0 (0x0)
+duty255 t+1: temp=65C tach=255/123
+duty255 t+2: temp=79C tach=255/164
+duty255 t+3: temp=80C tach=255/242
+duty255 t+4: temp=81C tach=255/255
+duty255 t+5: temp=82C tach=255/255
+ABOUT TO CALL duty 128 EAX=0x1A3 EDX=0x8000
+  -> EAX=0 (0x0)
+duty128 t+1: temp=72C tach=255/255
+duty128 t+2: temp=66C tach=255/255
+duty128 t+3: temp=70C tach=255/255
+duty128 t+4: temp=81C tach=255/255
+duty128 t+5: temp=83C tach=255/255
+ABOUT TO CALL duty 64 EAX=0x1A3 EDX=0x4000
+  -> EAX=0 (0x0)
+duty64 t+1: temp=84C tach=255/255
+duty64 t+2: temp=67C tach=255/255
+duty64 t+3: temp=72C tach=255/255
+duty64 t+4: temp=83C tach=255/255
+duty64 t+5 EC err: EC read failed at offset 0x95 (Win32 error 121)
+ABOUT TO CALL duty 32 EAX=0x1A3 EDX=0x2000
+  -> EAX=0 (0x0)
+duty32 t+1: temp=69C tach=255/255
+duty32 t+2: temp=73C tach=255/255
+duty32 t+3: temp=84C tach=255/255
+duty32 t+4: temp=84C tach=255/255
+duty32 t+5: temp=75C tach=255/255
+ABOUT TO CALL enable (restore) EAX=0x35A3 EDX=0x0
+  -> EAX=0 (0x0)
+after-restore t+1: temp=69C tach=102/207
+after-restore t+2: temp=80C tach=102/174
+after-restore t+3: temp=77C tach=102/127
+DONE

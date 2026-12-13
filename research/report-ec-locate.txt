@@ -1,0 +1,266 @@
+Dell Vostro 1550 (BIOS A06, Aptio/Insyde) - Embedded Controller firmware locate
+================================================================================
+Method: READ-ONLY static analysis only. No flashing tools, no drivers, no
+hardware writes. ROM parsed directly in Python; UEFIExtract report/dump tree
+inventoried; missing-tail compressed sections decompressed offline with
+uefi_firmware (Tiano/EFI decompress) and validated against a known pair.
+
+Artifacts
+---------
+ROM (4 MiB):  ...\re\work\BIOS_00.bin  (identical copy in repo research\)
+  size 4194304 (0x400000), SHA-256 dcbe01eb1f3d5d0194cc505777cc0e36de04529e3b53594bf5cd2f76d0e2a4fa
+  Board strings in ROM: "Vostro 1550" / "A06" at ROM 0x33DDF2 (file
+  30ACC954-36FF-4C09-B2F5-DFDDAB7002A5 raw area), consistent with target.
+Report: ec-fan-control\research\BIOS_00.bin.report.txt (797 lines, 166 Files)
+Dump tree: ...\re\work\BIOS_00.bin.dump\  (367 body.bin files present - INCOMPLETE, see §4)
+
+================================================================================
+1. POSITIVE FINDING - EC firmware is the BIOS-region "Padding (Non-empty)" blob
+================================================================================
+The EC/KBC firmware is NOT a named FFS file. It sits unclaimed in the gap
+between the BIOS region start (0x180000) and the first firmware volume
+(0x1B0000), which UEFIExtract lumped as "Padding | Non-empty" (report line 26).
+
+Provenance (exact):
+  ROM range ....... 0x00180000 .. 0x001B0000  (size 0x30000 = 196608)
+  Report line ..... 26: Padding | Non-empty | 00180000 | 00030000 | CRC32 6FB4D4D6
+  Dump path ....... 2 BIOS region\0 Padding\body.bin  (byte-identical to ROM slice)
+  Dump info ....... "2 BIOS region\0 Padding\info.txt": Base 180000h, Full size 30000h
+  SHA-256 (full) .. 5ed70516e6e709c8eac796629534f0e28450d950a56a8ede9bbbf2aa33d69077
+  CRC32 (full) .... 0x6FB4D4D6  (matches UEFIExtract report CRC - identity proof)
+  FFS GUID ........ NONE (no FFS header; raw region gap before first _FVH volume)
+  Section type .... NONE (not a section; carved verbatim from ROM)
+  Carve ........... C:\Users\dellwithit\AppData\Local\Temp\opencode\re\ec-candidate.bin
+                    = full 0x30000 ROM slice 0x180000..0x1B0000 (see §1.3 for trim map)
+
+1.1 Identifying strings (all offsets PAD-relative; ROM = 0x180000 + PAD)
+------------------------------------------------------------------------
+  PAD+0x00050 ROM 0x180050  "$ML0W.DV.HR$"          Insyde EC header model marker
+  PAD+0x00136 ROM 0x180136  "Copyright 1996-1999, all rights reserved"
+  PAD+0x00160 ROM 0x180160  "Insyde Software Corp."
+  PAD+0x150BA ROM 0x1950BA  "KBC CORE"  + "4.00.06" + "04/27/06" +
+                            "KBC OEM "  + "0.02.01" + "03/11/03" + "2667"
+                            (preceded by 0x88DD tag bytes; classic KBC fw tables)
+  PAD+0x151FC ROM 0x1951FC  "0W.DVHR.00.17 "  <-- EXACT match for EC-RAM version
+                            string at EC RAM 0xF0 (trailing 0x20 space, then 0x00).
+                            Full context bytes: 57 21 4B 42 | 30 57 2E 44 56 48 52
+                            2E 30 30 2E 31 37 20 00 ... i.e. "W!KB0W.DVHR.00.17 ".
+                            This is the ONLY occurrence of "DVHR" / "0W.DVHR" in
+                            the entire 4 MiB ROM (ASCII and UTF-16LE both checked).
+  PAD+0x15760 ROM 0x195760  Battery vendor table:
+                            "         DELL     SONY     SANYO    PanasonicSONY_OLD
+                             SDI      SMP-LGC2.MOTOROLA DP-LGC84 ..."
+                            (smart-battery gas-gauge tables = KBC/EC data)
+  PAD+0x21217 ROM 0x1A1217  "IMAGESERVER1" - inside the trailing $TAG/gap sector
+                            (§1.3), NOT part of EC code; do not confuse.
+
+No standalone "ITE" string exists in the ROM (see §3). ITE-family attribution
+rests on: ITE-style KBC/EC version strings above + 8051 code density (§1.4) +
+LPC 0x62/0x66 context given in tasking. Insyde is the EC firmware vendor here
+(Copyright/Insyde strings + $ML header), running on the ITE 8051 core.
+
+1.2 Header (first 0x100 bytes at ROM 0x180000)
+---------------------------------------------
+  +0x00  78 16 00 00   u32 0x1678
+  +0x04  4E 00 00 00   u32 0x4E (78)
+  +0x08  DE 07 02 01   bytes (u16s 0x07DE, 0x0102)
+  +0x0C  00 00 24 03   bytes
+  +0x10  60 05 00 00   u32 0x560 (1376)
+  +0x14  00 01 02 00   bytes
+  +0x18  82 B3 00 00   u32 0xB382
+  +0x1C..0x3F  all zero (36 bytes)
+  +0x40  88 03 00 00   u32 0x388 (904)
+  +0x44  36 8D 64 00   u32 0x00648D36  <-- low16 0x8D36 = CHECKSUM (see below)
+  +0x48  E0 00 E0 00   bytes
+  +0x4C  00 00 00 00
+  +0x50  24 4D 4C 30 57 2E 44 56 2E 48 52 24  "$ML0W.DV.HR$"
+  +0x5C..0xFF  all zero (164 bytes)
+Checksum evidence for payload bounds: sum16 (byte sum mod 2^16) over
+PAD+0x100..0x16805 = 0x8D36, exactly equal to header+0x44 low16. Other ranges
+do NOT match (0x0..0x16805 sum=0x9728; 0x0..0x20000 sum=0xFA2D). A 16-bit
+collision by chance is 1/65536; combined with the 0x100 header alignment this
+strongly supports: header = 0x100 bytes, covered payload = PAD+0x100..0x16805.
+(High16 of +0x44 = 0x0064 and other header fields remain uninterpreted here.)
+
+1.3 Internal layout map of the 0x30000 blob (use this to trim ec-candidate.bin)
+------------------------------------------------------------------------------
+  PAD+0x00000..0x000FF  Insyde EC header (0x100)          ROM 0x180000..0x180100
+  PAD+0x00100..0x16804  EC code + data/tables (0x16705)   ROM 0x180100..0x196805
+                        starts with u16 data table, then Copyright/Insyde strings
+                        at +0x136/+0x160, KBC tables + DVHR string + battery
+                        tables near +0x15000..0x16800 (see §1.1). NOTE: first
+                        bytes at +0x100 are a data table, NOT a classic 8051
+                        LJMP reset vector - entry/banking not determined here.
+  PAD+0x16805           last payload byte PAD+0x16804 = 0x00 (ROM 0x196804);
+                        payload file length 0x16805 (92293) incl. header.
+  PAD+0x16805..0x1FFFF  0xFF erase-pad (len 0x97FB) to 128 KiB boundary.
+                        => EC SPI flash image = PAD+0x0..0x20000 (0x20000 bytes):
+                           SHA-256 136a3cdf72edfea254d301931cf52223f18fd3880d5a7c06787206623ef6a5ca
+                           CRC32 0xDD9F7DAB. Payload-only (0..0x16805):
+                           SHA-256 22ad8655b92d7b22379c0578a9567551d1a7a1f34a24ba944a4c134686a294d0
+  PAD+0x20000..0x2FFFF  Separate $TAG/gap sector (0x10000) ROM 0x1A0000..0x1B0000:
+                        "$TAG" 01 00 00 00 5D C2 8E 14, then ~64 KiB almost all
+                        0x00 (247 non-zero bytes total) with an 0xFF patch
+                        containing "IMAGESERVER1" at PAD+0x21217. This sector is
+                        byte-wise distinct (0x00-filled, $TAG magic) and contains
+                        no EC code/strings - treat as NOT part of the 128 KiB EC
+                        flash image. Included in ec-candidate.bin only for
+                        lossless preservation; trim at PAD+0x20000 for a pure
+                        EC flash image, or at PAD+0x16805 for the payload file.
+                        $TAG+8 dword 0x148EC25D purpose unknown (not a plausible
+                        Unix time; not matched to payload CRCs computed here).
+                        Sector SHA-256 6a0d49781b93d286288844804b92a5a7485df9778930dd9def820e2015ac9757
+
+1.4 Code-plausibility (8051)
+----------------------------
+Opcode-byte density over payload PAD+0x100..0x16805 (91909 bytes):
+  0x12 LCALL ......... 3396 (3.69%)   vs 0.06% in a BMP control (7BB28B99)
+  0x02 LJMP .......... 1185 (1.29%)   0x90 MOV DPTR,# . 492 (0.54%) vs 0.06% BMP
+  0x22 RET ...........  774 (0.84%)   0x80 SJMP ...... 456 (0.50%)
+A linear 8051 sweep from PAD+0x100 misaligns (data table first; see §1.3), so
+no entry-point claim is made. Density + KBC tables + exact DVHR match +
+header checksum are collectively conclusive for EC/KBC firmware. Full
+disassembly/banking analysis is follow-on work (parent session's
+work\dis8051.py exists; not re-run for entry determination here).
+
+================================================================================
+2. OTHER CANDIDATES CHECKED AND RULED OUT
+================================================================================
+2.1 Present in dump tree (Freeform/Raw bodies searched for DVHR/ITE/KBC; sizes
+    are decompressed body.bin sizes; all DVHR-negative)
+------------------------------------------------------------------------------
+  DAC2B117-B5FB-4964-A312-0DCC77061B9B @ROM 0x1E0CF8, subtype 97E409E6 body 0xF84
+    head 01 00 00 00 80 0F... "$BBBBBB$" - small font/data asset. Not EC.
+  27E569D5-0AFC-4D8F-8C90-783AC4A318AB @0x23DA08 raw 0x130 "DMAR0 INTEL SNB "
+    ACPI DMAR table. Not EC.
+  294B1CEF-9BEB-42D5-9971-0C8963CDAF02 @0x26EC40 raw 0x4E96 head "BM" 90 01.. 64 00
+    BMP logo (400x100 class). Not EC.
+  A08276EC-A0FE-4E06-8670-385336C7D093 @0x29A558 raw(uncomp) 0x2B7 head EB 46..
+    Tiny legacy-ROM-like blob. Size rules out EC.
+  95DFCAE5-BB28-4D6B-B1E2-3AF3A6BF434F @0x2A19D0 raw 0x4B0 head "SSDT..TrmRef"
+    ACPI SSDT (CPU DTS). Not EC.
+  CACB3817-81E6-497E-87FF-C8FA8F24EC28 @0x2A25E0 raw 0xD80 head "SSDT..SgRef"
+    ACPI SSDT (graphics). Not EC.
+  6707536E-46AF-42D3-8F6C-15F2F202C234 @0x2A34B0 raw 0x66 head "MXM_" - MXM table.
+  6A061113-FE54-4A07-A28E-0A69359EB069 @0x2A3538 raws 0x14E9/0x1B1E/0xDEC
+    ACPI SSDTs OptRef/NvdRef/AmdRef (Optimus/NVIDIA/AMD graphics). Not EC.
+  7C81C66A-4F11-47AB-82D3-67C4D635AED1 @0x2B25F8 raw 0x600 head "$IMB.." - small asset.
+  17772369-D262-4B90-9F31-BDC41F2663A5 @0x2B2890 "Raw with PE32" body 0x2C000 (180224)
+    = MZ PE32, strings "INTEL(R) REMOTE PC ASSIST TECH", "HECI Pointer Mismatch",
+    "Copyright(C) 2003-09 Intel" => Intel AMT/HECI DXE blob. Size fits 32-256K
+    but content is x86 PE32, DVHR-negative. Ruled out.
+  299141BB-211A-48A5-92C0-6F9A0A3A006E @0x2CEF48 raws 0x996/0x990/0x303/0x2DA/
+    0x35D/0x64F/0x119 all "SSDT..PmRef/CpuPm" ACPI power SSDTs. Not EC.
+  DAF4BF89-CE71-4917-B522-C89D32FBC59F @0x2D3E28 subtype AB56DC60 body 0xCD4
+    "Dell Inc." "04/08/2014" - OEM/SLIC-type table. Not EC.
+  D2596F82-F0E1-49FA-95BC-62012C795728 @0x2DA1C0 raw 0x3D0 head EB 5A.. tiny blob.
+  5DCFD448-794C-40E9-BDE4-4A923A9253F8 @0x2F0898 "Raw with NVAR store" 0xFFA4
+    Duplicate NVAR defaults (StdDefaults/Setup/...). Not EC.
+  CSMCORE A062CF1F... @0x26F728 Raw 0x3F252 (258642) strings "Dell_Wistron_DV14HR_
+    SeymourS3XT_DDR3\config.h", VBIOS/CSM data. DVHR-negative. Ruled out.
+  AMITSE FE612B72 subtype (84 KiB font) + 97E409E6 subtypes in CORE_DXE/ReFlash/
+    Setup-driver streams: font/string packages, DVHR-negative in dump bodies.
+  EC-named drivers (consumers, NOT firmware): EcPs2Kbd 2F72309E @0x2A6DC0 (DXE
+    PS/2-via-EC keyboard driver, PE32 0x1044); ECSPIPEI E23710FA @0x3D52A0
+    (PEI stub, PE32 body only 0x340, strings ".text/.data/.reloc" only -
+    likely EC-SPI PEI that programs the EC; its presence is consistent with
+    the PAD blob being the EC source, but mechanism was not traced here);
+    ReFlash 70E1A818 @0x2049C8, SMIFlash BC327DBD @0x2D5AE0 (flash DXE drivers).
+
+2.2 Missing from dump tree but decompressed directly from ROM (see §4)
+    Method: carved compressed-section payloads (section+9, inner 8-byte
+    CompSize/UncSize header present), decompressed with uefi_firmware
+    TianoDecompress. Validation: ReFlash section @0x204A08 decompresses to
+    exactly 0x70D0 bytes; PE32 body byte-matches dump body.bin. All CompType=0x01.
+------------------------------------------------------------------------------
+  7BB28B99-61BB-11D5-9A5D-0090273FC14D file@0x2FE350 sec@0x2FE368 unc 0x11A74
+    inner RAW(0x19) body "BM" BMP 232x307 8bpp (w=0xE8,h=0x133, paletted logo).
+    DVHR/ITE/KBC all absent. Ruled out (boot logo).
+  0A602C5B-05A0-40C4-9181-EDCD891D0011 file@0x30D1E8 sec@0x30D200 unc 0x5DBF4 (383988)
+    inner RAW body head E0 DB F0 01 EE 02.. (custom graphics header, 32bpp-class);
+    PE-section-like strings ".text/.rdata" at body+0x2BA0; LCALL-opcode density
+    0.14% (26x below EC payload); DVHR/KBC/ITE absent; no MZ/BM/JPEG/PNG magic.
+    Large OEM graphics asset, not 8051 code. Ruled out.
+  0A602C5B...0020 sec@0x336E00 unc 0x2F24 = BMP 159x25 24bpp. Ruled out.
+  0A602C5B...0021 sec@0x3370E8 unc 0x2F1C = BMP 159x25. Ruled out.
+  0A602C5B...0022 sec@0x337408 unc 0x2F1C = BMP 159x25. Ruled out.
+  0A602C5B...0023 sec@0x337638 unc 0x2F24 = BMP 159x25. Ruled out.
+  0A602C5B...0027 sec@0x337870 unc 0x77C4 = BMP 99x102 24bpp. Ruled out.
+  0A602C5B...002E sec@0x33DB28 unc 0x25A4 = BMP 228x14. Ruled out.
+  0A602C5B...0045 sec@0x33DBB8 unc 0x176C = BMP 70x28. Ruled out.
+  Remaining tail freeforms 0038(0x17D) 0072(0xA0) 0073(0xBA) 0099(0xF)
+    996AA1E0(0xA0) 69009842(0xBA) 30ACC954(raw) - all <0x200 decompressed;
+    size alone rules out EC firmware. (30ACC954 area contains the "Vostro 1550/
+    A06" board strings noted above.)
+  Setup DXE 899407D7 sec@0x2F1558 unc 0x3308C (PE32 0xA584 + subtype 0x28AF8 + UI)
+    and OememSmiCore 0A60...0002 sec@0x3024F4 unc 0x16204 (PE32 only):
+    decompressed and DVHR-searched - NEGATIVE. (Parent's independent
+    OememSmiCore_PE32.bin also DVHR/KBC-negative, cross-check.)
+  FD44820B-F1AB-41C0-AE4E-0C55556EB9BD file@0x3D7D78 raw 0x210 head
+    10 02 00 19 42 53 41 5F ("BSA_") - tiny table in PEI volume. Ruled out.
+
+2.3 ME region / padding / free space (all DVHR-negative)
+------------------------------------------------------------------------------
+  ME partitions EFFS@0x4000 (body 0x34000), FTPR@0x38000, NFTP@0xA2000: ROM-wide
+  DVHR search (below) covers them - no hit. ME trailing padding
+  0x17E000..0x180000 (0x2000) is 100% 0xFF. BIOS volume free space
+  0x33E200..0x3A0000 (0x61E00) is 100% 0xFF. Pad file @0x3D85A8 (0x26DB8) is
+  header + 99% 0xFF. Second BIOS padding @0x1C0000 (0x10000) is 100% 0xFF.
+  No EC copy hides in ME padding or free space.
+
+================================================================================
+3. ROM-WIDE SEARCHES (definitive negatives)
+================================================================================
+  "DVHR" ASCII ......... 1 hit  @0x1951FF (inside "0W.DVHR.00.17 " @0x1951FC) = §1
+  "0W.DVHR" ASCII ...... 1 hit  @0x1951FC (same)
+  "DVHR" UTF-16LE ...... 0 hits ("0W.DVHR" UTF-16LE also 0)
+  "ITE" ASCII .......... 4 hits, ALL false positives inside EFI status strings:
+                         "EFI_WRITE_PROTECTED" x2, "EFI_WARN_WRITE_FAILURE" x2
+                         (ROM 0x3C3E39, 0x3C4103, 0x3CC0F5, 0x3CC3BF).
+                         No standalone ITE vendor string anywhere.
+  "ITE" UTF-16LE ....... 0 hits.  "ECFW" (ASCII+UTF16) ... 0 hits.
+  "Vostro" ............. 1 hit @0x33DDF2 ("Vostro 1550" + "A06" board record).
+  "_FVH" ............... 3 real volume headers @0x1B0028 (NVAR), 0x1D0028 (DXE),
+                         0x3A0028 (PEI) + 4 false hits inside x86 PEI code
+                         (@0x3BCA63, 0x3BDF83, 0x3C8582, 0x3FF5B0). No missed
+                         nested FV; the EC blob has no _FVH (raw gap, §1).
+  Dump-body string scan  367 body.bin files: DVHR only in 0-Padding body;
+                         "ITE" hits in 54 PE32 bodies are all the WRITE_ class
+                         above. Compressed-section miss check = §2.2 + §4.
+
+================================================================================
+4. DUMP-TREE INCOMPLETENESS (why §2.2 direct decompression was needed)
+================================================================================
+The on-disk dump tree does NOT contain the full report:
+  - BIOS region dirs present: 0 Padding, 1 vol@0x1B0000, 2 Padding, 3 vol@0x1D0000.
+    The PEI volume @0x3A0000 (report: 28 files incl. MemoryInit, CORE_PEI,
+    ECSPIPEI) has NO directory in the dump.
+  - DXE volume @0x1D0000: report lists 137 files; dump has indices 0..113 only
+    (114 dirs, last = 113 5DCFD448 @ROM 0x2F0898). Indices 114+ (OEMDXE, Setup,
+    7BB28B99, CRBDXE..., the 0A602C5B...0011/0020/.../0099 freeform family)
+    are absent from disk despite being in the report.
+Coverage remedy applied here: every 32-256K-class freeform in the missing tail
+was carved from ROM and decompressed (§2.2, all BMP/graphics, DVHR-negative);
+small tail freeforms ruled out by size; large missing DXE/PEI PE32 streams
+(Setup, OememSmiCore, ECSPIPEI) checked directly. No unexamined EC-sized raw
+candidate remains. A fresh full UEFIExtract run by the parent session would
+fill the tree, but is not required for the locate conclusion.
+
+================================================================================
+5. CARVE SUMMARY
+================================================================================
+  File ....... C:\Users\dellwithit\AppData\Local\Temp\opencode\re\ec-candidate.bin
+  Content .... ROM[0x180000:0x1B0000] verbatim (196608 bytes)
+  SHA-256 .... 5ed70516e6e709c8eac796629534f0e28450d950a56a8ede9bbbf2aa33d69077
+  CRC32 ...... 0x6FB4D4D6
+  DVHR ....... at candidate offset 0x151FC ("0W.DVHR.00.17 ")
+  Trim guide . [0x0..0x20000) = 128K EC flash image (header+payload+FF pad);
+               [0x0..0x16805) = payload file (header+code/data, checksum-covered
+               part [0x100..0x16805)); [0x20000..0x30000) = $TAG gap sector, exclude.
+  Warning .... READ-ONLY locate only. Do NOT flash this carve to hardware
+               without follow-on verification (entry/banking, checksum scope,
+               $TAG role, write procedure) outside this task.
+
+Scripts/outputs left in temp (repo untouched): scan1..scan9.py, scan*.py
+variants in ...\re\, decompressed candidates in ...\re\ec-locate-tmp\.
+No files under Documents\Default Project were modified by this task.

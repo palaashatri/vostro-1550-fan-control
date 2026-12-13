@@ -1,0 +1,371 @@
+Reverse engineering: Dell Aptio SMM fan-set handler chain
+Binary : OememSmiCore_PE32.bin  (PE32+ x64, ImageBase 0x180000000,
+         4-byte EFI header skipped; RawPtr == RVA in this PE)
+Method : READ-ONLY static analysis. Capstone 5.0.7 linear disassembly of
+         .text (18831 insns, VA 0x1800002A0-0x180011BA0), RIP-relative xref
+         scan over the whole .text, plus a brute-force disp32 scan for
+         RIP-relative references to 0x180014370. No SMI triggered, no
+         driver loaded, nothing executed on hardware.
+
+======================================================================
+CONCLUSION (answer (b)): THE HANDLER NEVER CONVEYS A CALLER-SUPPLIED
+FAN LEVEL TO THE EC.
+======================================================================
+The cmd-0x02A3 handler at 0x18000D244 calls the EC transactor at
+0x180011014 with two HARDCODED bytes only: cl=0xFA (cmd, window+0) and
+dl=4 (window+2). 0x180011014 writes no other window offset from any
+register. Window offsets +1,+3,+4,... keep whatever value the EC/BIOS
+left in the MMIO window before the SMI (the transactor copies them to a
+save buffer and restores them afterwards; it never clears or inputs
+them). No snapshot byte at 0x18001480B..0x180014831 is ever copied into
+the window in this chain. The caller-supplied EAX/EDX bytes are used
+only AFTER the 0xFA transaction, as selector bytes for a separate
+cmd-0x2E RPM-readback transaction (0x18000CFDC -> 0x1800114D4).
+
+Counterfactual placement (from the sibling transactor family, sec.4):
+the first data byte in this mailbox protocol is window+3
+(absolute 0xFE801004), written by wider variants from r8b, e.g.
+0x1800111A0 in 0x180011128. 0x180011014 simply has no such store.
+
+======================================================================
+1. SET-FAN HANDLER 0x18000D244 - WHAT IT DOES WITH THE REGISTERS
+======================================================================
+Full annotated disassembly (RIP targets resolved):
+
+0x18000d244: push       rbx
+0x18000d246: sub        rsp, 0x30
+0x18000d24a: mov        eax, dword ptr [rcx + 0x1d0]        ; ctx EAX
+0x18000d250: mov        rbx, rcx
+0x18000d253: mov        dword ptr [rip + 0x75b3], eax       ; -> 0x18001480c
+0x18000d259: mov        eax, dword ptr [rcx + 0x1dc]        ; ctx EDX
+0x18000d25f: mov        dword ptr [rip + 0x75b3], eax       ; -> 0x180014818
+0x18000d265: mov        eax, dword ptr [rcx + 0x1d4]        ; ctx EBX
+0x18000d26b: mov        dword ptr [rip + 0x75ab], eax       ; -> 0x18001481c
+0x18000d271: mov        eax, dword ptr [rcx + 0x1d8]        ; ctx ECX
+0x18000d277: mov        dword ptr [rip + 0x75a3], eax       ; -> 0x180014820
+0x18000d27d: movzx      edx, word ptr [rcx + 0x1d0]         ; EAX lo16
+0x18000d284: mov        word ptr [rip + 0x7599], dx         ; -> 0x180014824
+0x18000d28b: movzx      ecx, word ptr [rcx + 0x1dc]         ; EDX lo16
+0x18000d292: mov        word ptr [rip + 0x758f], cx         ; -> 0x180014828
+0x18000d299: movzx      eax, word ptr [rbx + 0x1d4]         ; EBX lo16
+0x18000d2a0: mov        word ptr [rip + 0x7585], ax         ; -> 0x18001482c
+0x18000d2a7: movzx      eax, word ptr [rbx + 0x1d8]         ; ECX lo16 (eax)
+0x18000d2ae: mov        byte ptr [rip + 0x7557], dl         ; -> 0x18001480b  EAX[7:0]
+0x18000d2b4: mov        byte ptr [rip + 0x756d], cl         ; -> 0x180014827  EDX[7:0]
+0x18000d2ba: shr        dx, 8
+0x18000d2be: shr        cx, 8
+0x18000d2c2: mov        byte ptr [rip + 0x755e], dl         ; -> 0x180014826  EAX[15:8]
+0x18000d2c8: mov        byte ptr [rip + 0x755c], cl         ; -> 0x18001482a  EDX[15:8]
+0x18000d2ce: mov        dl, 4                                ; *** hardcoded ***
+0x18000d2d0: mov        cl, 0xfa                             ; *** hardcoded ***
+0x18000d2d2: mov        word ptr [rip + 0x7557], ax         ; -> 0x180014830  ECX lo16
+0x18000d2d9: call       0x180011014                          ; EC transactor
+0x18000d2de: mov        r8b, byte ptr [rip + 0x7545]        ; -> 0x18001482a  EDX[15:8]
+0x18000d2e5: mov        dl, byte ptr [rip + 0x753c]         ; -> 0x180014827  EDX[7:0]
+0x18000d2eb: mov        cl, byte ptr [rip + 0x7535]         ; -> 0x180014826  EAX[15:8]
+0x18000d2f1: xor        r9d, r9d
+0x18000d2f4: mov        byte ptr [rip + 0x6fef], r8b        ; -> 0x1800142ea
+0x18000d2fb: mov        byte ptr [rip + 0x74d2], 1          ; -> 0x1800147d4
+0x18000d302: mov        byte ptr [rip + 0x74cc], 0          ; -> 0x1800147d5
+0x18000d309: mov        byte ptr [rsp + 0x20], 0            ; stack arg5 = 0
+0x18000d30e: call       0x18000cfdc                          ; RPM readback
+0x18000d313: mov        word ptr [rip + 0x750a], ax         ; -> 0x180014824 (RPM)
+0x18000d31a: movzx      eax, ax
+0x18000d31d: mov        dword ptr [rbx + 0x1d0], eax        ; ctx EAX := RPM
+0x18000d323: add        rsp, 0x30
+0x18000d327: pop        rbx
+0x18000d328: ret
+
+Snapshot provenance (executed order):
+  0x1480C dword = EAX          0x14824 word = EAX[15:0]
+  0x14818 dword = EDX          0x14828 word = EDX[15:0]
+  0x1481C dword = EBX          0x1482C word = EBX[15:0]
+  0x14820 dword = ECX          0x14830 word = ECX[15:0] (stored last, D2D2)
+  0x1480B byte  = EAX[7:0]     0x14826 byte = EAX[15:8]
+  0x14827 byte  = EDX[7:0]     0x1482A byte = EDX[15:8]
+
+KEY FACTS from this listing alone:
+ (i)  Every RIP-relative reference in the whole handler is to the
+     snapshot globals above plus 0x142EA/0x147D4/0x147D5 (complete list
+     obtained by xref scan; there are 19). The handler NEVER loads the
+     EC window pointer at 0x180014370 and never writes any MMIO address.
+ (ii) Between the last snapshot store and the call to 0x180011014 there
+     are exactly three instructions: D2CE mov dl,4 / D2D0 mov cl,0xFA /
+     D2D2 mov word [0x14830],ax (a snapshot store, to SMRAM, not MMIO).
+ (iii) EBX and ECX snapshot bytes (0x1481C,0x14820,0x1482C,0x14830) are
+     never read again anywhere in this handler. EAX/EDX bytes
+     0x14826/0x14827/0x1482A are read only after the 0xFA call returns
+     (D2DE-D2EB), to set up the RPM readback (see sec.5).
+
+======================================================================
+2. EC TRANSACTOR 0x180011014 - EVERY WINDOW ACCESS
+======================================================================
+Annotated disassembly (rax = window pointer reloaded from
+[0x180014370] before every access):
+
+0x180011014: sub        rsp, 0x28
+0x180011018: movabs     al, byte ptr [0xfe800001]     ; gate byte
+0x180011021: mov        r9b, dl                       ; save arg2 (mode)
+0x180011024: mov        r11b, cl                      ; save arg1 (cmd)
+0x180011027: test       al, al
+0x180011029: jne        0x18001110f                   ; fallback: zero reply
+0x18001102f: mov        rax, qword ptr [rip + 0x333a] ; -> 0x180014370
+0x180011036: mov        r8b, byte ptr [rax]           ; cmd poll (r8b unused)
+0x180011039: mov        rax, qword ptr [rip + 0x3330] ; -> 0x180014370
+0x180011040: mov        dl, byte ptr [rax]            ; poll window+0 == 0
+0x180011042: test       dl, dl
+0x180011044: jne        0x180011039
+0x180011046: lea        r10, [rip + 0x3bd4]           ; -> 0x180014c21 (save buf)
+0x18001104d: mov        dl, 1
+0x18001104f: mov        r8, r10
+0x180011052: lea        eax, [rdx - 0x7e]             ; loop: index calc
+0x180011055: inc        dl
+0x180011057: movzx      ecx, al
+0x18001105a: mov        rax, qword ptr [rip + 0x330f] ; -> 0x180014370
+0x180011061: mov        cl, byte ptr [rcx + rax - 0x82]   ; READ  window[i]
+0x180011068: mov        byte ptr [r8], cl                 ; -> savebuf[i-1]
+0x18001106b: inc        r8
+0x18001106e: cmp        dl, 0x80
+0x180011071: jb         0x180011052                   ; 127 iterations
+0x180011073: mov        rax, qword ptr [rip + 0x32f6] ; -> 0x180014370
+0x18001107a: mov        byte ptr [rax + 2], r9b       ; WRITE window+2 = dl-arg
+0x18001107e: mov        rax, qword ptr [rip + 0x32eb] ; -> 0x180014370
+0x180011085: mov        byte ptr [rax], r11b          ; WRITE window+0 = cl-arg (CMD)
+0x180011088: mov        rax, qword ptr [rip + 0x32e1] ; -> 0x180014370
+0x18001108f: mov        cl, byte ptr [rax + 0x4e]     ; READ status window+0x4E
+0x180011092: cmp        cl, 0x55
+0x180011095: jne        0x180011088                   ; poll until 0x55
+0x180011097: mov        rax, qword ptr [rip + 0x32d2] ; -> 0x180014370
+0x18001109e: mov        cl, byte ptr [rax]            ; poll window+0 == 0
+0x1800110a0: test       cl, cl
+0x1800110a2: jne        0x180011097
+0x1800110a4: mov        rax, qword ptr [rip + 0x32c5] ; -> 0x180014370
+0x1800110ab: mov        byte ptr [rax + 0x4e], cl     ; WRITE status = 0 (ack)
+0x1800110ae: mov        rax, qword ptr [rip + 0x32bb] ; -> 0x180014370
+0x1800110b5: mov        cl, byte ptr [rax + 0x4e]     ; poll status == 0
+0x1800110b8: test       cl, cl
+0x1800110ba: jne        0x1800110ae
+0x1800110bc: mov        dl, 1
+0x1800110be: lea        r9, [rip + 0x3b3c]            ; -> 0x180014c01 (reply buf)
+0x1800110c5: lea        eax, [rdx - 0x7e]             ; reply loop: 31 iterations
+0x1800110c8: inc        dl
+0x1800110ca: movzx      ecx, al
+0x1800110cd: mov        rax, qword ptr [rip + 0x329c] ; -> 0x180014370
+0x1800110d4: mov        cl, byte ptr [rcx + rax - 0x82]   ; READ window[i]
+0x1800110db: mov        byte ptr [r9], cl                 ; -> replybuf[i-1]
+0x1800110de: inc        r9
+0x1800110e1: cmp        dl, 0x20
+0x1800110e4: jb         0x1800110c5
+0x1800110e6: mov        r8b, 1
+0x1800110e9: mov        dl, byte ptr [r10]            ; restore loop: 127 iters
+0x1800110ec: lea        eax, [r8 - 0x7e]
+0x1800110f0: inc        r8b
+0x1800110f3: movzx      ecx, al
+0x1800110f6: mov        rax, qword ptr [rip + 0x3273] ; -> 0x180014370
+0x1800110fd: inc        r10
+0x180011100: mov        byte ptr [rcx + rax - 0x82], dl   ; WRITE window[i] := savebuf
+0x180011107: cmp        r8b, 0x80
+0x18001110b: jb         0x1800110e9
+0x18001110d: jmp        0x180011121
+0x18001110f: xor        edx, edx                      ; fallback path
+0x180011111: lea        rcx, [rip + 0x3ae9]           ; -> 0x180014c01
+0x180011118: lea        r8d, [rdx + 0x1f]             ; count 0x1F, val 0
+0x18001111c: call       0x180008000                   ; memset thunk (->0x7F75)
+0x180011121: xor        al, al
+0x180011123: add        rsp, 0x28
+0x180011127: ret
+
+Exhaustive window accesses in 0x180011014 (machine-checked: every insn
+with a memory operand based on rax, plus the 3 indexed loop accesses):
+
+  Direct [rax]    : read poll (1036,1040,109E), WRITE cmd (1085) = cl-arg
+  Direct [rax+2]  : WRITE (107A) = dl-arg                       <-- only data write
+  Direct [rax+0x4E]: read poll==0x55 (108F), WRITE 0 ack (10AB), read poll==0 (10B5)
+  Indexed [rcx+rax-0x82]:
+     READ  11061 save loop   window -> 0x180014C21   (before cmd, 127 iters)
+     READ  110D4 reply loop  window -> 0x180014C01   (after cmd, 31 iters, i=1..0x1F)
+     WRITE 11100 restore     0x180014C21 -> window   (after reply copy, 127 iters)
+
+There is NO store to [rax+1], [rax+3], [rax+4], ... anywhere in this
+function, and no other register is ever stored to the window. The
+function signature is effectively transact(cmd=cl, arg2=dl) only.
+
+With P = *0x180014370 = 0xFE801001 (sec.3), absolute addresses are:
+  window+0    = 0xFE801001  cmd          written 0xFA by set-fan
+  window+2    = 0xFE801003  arg2/mode    written 0x04 by set-fan
+  window+1    = 0xFE801002  never written as input by any transactor
+  window+3    = 0xFE801004  first data byte in wider variants - NOT
+                written here; retains pre-SMI (EC/BIOS-left) value,
+                which is saved at 11061 and restored at 11100, i.e.
+                present unchanged in the MMIO register while the EC
+                processes cmd 0xFA, but sourced from hardware state,
+                not from any caller register
+  window+0x4E = 0xFE80104F  status: poll 0x55, then written 0, poll 0
+  gate        = 0xFE800001  (separate absolute address, read-only here;
+                if nonzero the whole transaction is skipped and the
+                reply buffer is zeroed instead)
+
+Loop-index arithmetic (literal simulation of lea eax,[rdx-0x7e] /
+movzx ecx,al / [rcx+rax-0x82], counter starting at 1):
+  reply loop:  counter 1..31  -> offsets +1..+31 into 0x180014C01.. (clean)
+  save/restore: counter 1..125 -> offsets +1..+125 (clean), then the
+  index byte wraps: counter 126 -> ecx=0 -> P-0x82, counter 127 ->
+  ecx=1 -> P-0x81 (nominally intended as +126/+127). This quirk is in
+  the save/restore copy only; it does not create any caller-data path
+  (source is the save buffer / window itself), and the reply loop used
+  for RPM bytes (+2/+3) is unaffected.
+
+Sequence around cmd issue (the heart of Q1): the save loop READS the
+window into SMRAM (11061) BEFORE the cmd store (11085), and the restore
+loop writes those same bytes back AFTER the transaction (11100). The
+window is never cleared in between. Therefore at the instant cmd 0xFA
+is written, every window byte except +0 (0xFA) and +2 (0x04) is exactly
+what was there before the SMI. Nothing from 0x1480B..0x14831 - which
+live in SMRAM .data, a different address space from the MMIO window -
+is copied in at any point.
+
+======================================================================
+3. WINDOW POINTER AT RVA 0x14370 - INITIALIZATION (Q2)
+======================================================================
+Static .data content (RVA == file offset in this PE):
+  VA 0x180014370, bytes 01 10 80 fe 00 00 00 00  =>  qword 0xFE801001
+This is the ONLY occurrence of the qword 0xFE801001 in the whole PE
+(byte-pattern search), there is no base-relocation entry targeting
+RVA 0x14370, and the imm64 0xFE801001 / address 0x180014370 never
+appears as an immediate in .text.
+
+All references to 0x180014370 in .text (capstone xref scan):
+  91 references, ALL of the form  mov rax, qword ptr [rip+disp]
+  ZERO stores to [0x180014370], ZERO lea of it, ZERO absolute refs.
+A brute-force scan of every disp32 in .text that could land on
+0x180014370 found exactly the same 91 fields, all matched to those
+mov-rax loads, none unmatched - so no reference was missed by the
+linear sweep.
+
+Loads per transactor function (all in 0x180010F04-0x18001178C):
+  0x180010F04:10  0x180011014:11  0x180011128:12  0x180011254:13
+  0x18001138C:14  0x1800114D4:15  0x180011628:16        (total 91)
+
+Conclusion for Q2: nothing in this module initializes or ever changes
+*0x180014370. It is a constant MMIO pointer (0xFE801001, i.e. EC
+mailbox base +1; the +1 is because cmd sits at [P+0] and the indexed
+loops start at [P+1]) baked into .data. At runtime P is reloaded from
+SMRAM before every single window access; it does not point to an SMRAM
+struct. (Neighbours in .data: slot at 0x14378 = 8, then a byte table
+0x10,0x20,... at 0x14380 - unrelated.)
+
+======================================================================
+4. FAMILY CONTRAST - WHAT A DATA-CAPABLE TRANSACTOR LOOKS LIKE
+======================================================================
+0x180011014 is the 2-argument member of a generated family of mailbox
+helpers sharing the identical save/poll/reply/restore skeleton. Wider
+members write payload bytes at +3,+4,... from r8b/r9b/stack args
+BEFORE writing cmd at +0. Stores to [rax+disp] (disp = window offset),
+with entry register saves:
+
+ 0x180010F04 (1-arg, 30 callers):
+   0x10F11 mov r8b,cl            ; 0x10F6B mov [rax],r8b        (cmd only)
+ 0x180011014 (2-arg, 53 callers)  <== set-fan uses this one
+   0x11021 mov r9b,dl ; 0x11024 mov r11b,cl
+   0x1107A mov [rax+2],r9b       ; 0x11085 mov [rax],r11b
+ 0x180011128 (3-arg, 42 callers):
+   0x1113B mov r11b,r8b ; 0x1113E mov bl,dl ; 0x111140 mov dil,cl
+   0x111196 mov [rax+2],bl       ; 0x1111A0 mov [rax+3],r11b   ; +3 = r8b-arg
+   0x1111AB mov [rax],dil
+ 0x180011254 (5 callers):  +2=bl(112C2) +3=r11b(112CC) +4=r9b(112D7) cmd(112E2)
+ 0x18001138C (26 callers): +2(113FE) +3(11408) +4=r9b(11413)
+                           +5=cl-from-[rsp+0x50](113FA->1141E) cmd(11428)
+ 0x1800114D4 (2 callers):  +2(11546) +3(11550) +4=r9b(1155B)
+                           +5=[rsp+0x50](11542->11566) +6=[rsp+0x58](11570->11574)
+                           cmd(1157E)
+ 0x180011628 (1 caller):   +2(1169A) +3(116A4) +4(116AF) +5(116BA)
+                           +6(116C8) +7(116D6) cmd(116E0)
+
+So in this protocol the designated input layout is:
+  +0 cmd, +2 arg2 (dl in every variant), +3 arg3 (r8b), +4 arg4 (r9b),
+  +5/+6/+7 stack args. Offset +1 is never written by ANY variant.
+Set-fan needed a data byte, it would have to arrive as r8b to
+0x180011128 (or wider) and land at window+3 = 0xFE801004. The D244
+handler instead calls the 2-arg variant with dl/cl hardcoded.
+
+Reply side (for completeness): transactors copy window+1..+0x1F to
+0x180014C01 (31 bytes). Getter 0x180010EF0 reads reply bytes back:
+  0x180010ef0: movzx eax, cl
+  0x180010ef3: lea   rcx, [rip+0x3d06]        ; -> 0x180014c00
+  0x180010efa: mov   al, byte ptr [rax+rcx-0x82]
+  i.e. cl=0x84 -> byte at 0x180014C02 (= reply for window+2),
+       cl=0x85 -> byte at 0x180014C03 (= reply for window+3).
+
+======================================================================
+5. WHERE THE CALLER BYTES ACTUALLY GO: RPM READBACK AFTER 0xFA
+======================================================================
+After 0x180011014 returns, D244 loads snapshot bytes 0x1482A/0x14827/
+0x14826 into r8b/dl/cl (D2DE/D2E5/D2EB), sets r9b=0 and stack arg=0,
+and calls 0x18000CFDC:
+
+0x18000cfdc: push rbx ; sub rsp,0x30
+0x18000cfe2: mov  al, byte ptr [rsp + 0x60]     ; incoming stack arg5
+0x18000cfe6: mov  byte ptr [rsp + 0x28], al     ; -> arg6 for 114D4
+0x18000cfea: mov  byte ptr [rsp + 0x20], r9b    ; -> arg5 for 114D4
+0x18000cfef: mov  r9b, r8b                      ; arg4 = in-r8  (EDX[15:8])
+0x18000cff2: mov  r8b, dl                       ; arg3 = in-dl  (EDX[7:0])
+0x18000cff5: mov  dl, cl                        ; arg2 = in-cl  (EAX[15:8])
+0x18000cff7: mov  cl, 0x2e                      ; cmd 0x2E
+0x18000cff9: call 0x1800114d4                   ; (writes +2..+6, cmd +0)
+0x18000cffe: mov  cl, 0x85 ; call 0x180010ef0   ; reply byte window+3
+0x18000d005: mov  cl, 0x84 ; call 0x180010ef0   ; reply byte window+2
+             (combined: RPM = byte85<<8 | byte84, returned in AX)
+
+So caller EAX[15:8], EDX[7:0], EDX[15:8] DO reach the EC - but in a
+later cmd-0x2E transaction (window+2/+3/+4 = EAX[15:8]/EDX[7:0]/
+EDX[15:8], +5/+6 = 0), whose replies at +2/+3 are then read back as
+RPM and returned in ctx EAX. They are fan-selector bytes for the
+readback, not a duty level for the preceding 0xFA transaction, and
+EBX/ECX play no part at all.
+
+Corroboration - other 0xFA call sites all use the same 2-arg
+transactor with a hardcoded dl and no window access in the caller:
+  0x18000CF50 dl=5 ; 0x18000CF78 dl=5 ; 0x18000D40A dl=3 ;
+  0x18000D856 dl=4 ; 0x18000D93A dl=3 ; 0x18000D978 dl=6 (helper:
+  0xD974 mov dl,6 / 0xD976 mov cl,0xFA / 0xD978 call 0x11014, then
+  getter 0x83). No 0xFA caller anywhere uses 0x180011128/0x1800114D4.
+
+======================================================================
+6. ANSWER TO THE FOUR QUESTIONS
+======================================================================
+Q1. What writes the window before cmd 0xFA? Inside 0x180011014, only
+    [rax+2]=dl-arg (0x1107A) precedes the cmd store [rax]=cl-arg
+    (0x11085); before that, the window is only READ (save loop 11061).
+    In the D244 handler itself, nothing writes the window at all: its
+    only stores are to SMRAM snapshot globals 0x1480B..0x14831. No
+    snapshot byte is copied into the window. Window bytes +1,+3.. on
+    entry remain whatever the EC/BIOS left there (preserved across the
+    transaction by the save-at-14C21/restore pair).
+Q2. Pointer at RVA 0x14370: never written by code in this module
+    (91 RIP refs, all loads; brute-force disp scan confirms zero
+    stores). Its static .data value 0xFE801001 is the runtime value:
+    an MMIO mailbox pointer, not an SMRAM struct.
+Q3. 0x180011014 window map: +0 cmd (cl-arg), +2 arg2 (dl-arg),
+    +0x4E status (poll 0x55 / write-0 ack / poll 0), indexed loops
+    +1.. (save to 0x180014C21 before cmd; reply +1..+0x1F to
+    0x180014C01 after completion; restore from save buffer last).
+    No offset is written from snapshot bytes 0x14826..0x14830 or from
+    EBX/ECX/EAX/EDX in any form. The only caller-register inputs to
+    the whole 0xFA transaction are cl and dl, both hardcoded by D244
+    (0xFA and 4 at 0xD2CE/0xD2D0).
+Q4. Conclusion (b): proof of non-conveyance. The EC-visible inputs of
+    the set-fan transaction are exactly: byte0=0xFA, byte2=0x04,
+    status byte2=0x4E cleared after completion, and stale pre-existing
+    MMIO contents of all other bytes. A fan level could only reach
+    the EC in this transaction if it had been pre-placed in the MMIO
+    window (first data byte would be +3 = 0xFE801004, per the wider
+    sibling transactors) by firmware/OS before the SMI - the SMM
+    handler provides no register path to place it there, which is
+    consistent with the live observation that no EBX/ECX/EDX/EAX
+    encoding changes fan speed while RPM readback still works.
+
+Scripts used (Capstone, read-only): explore3.py (handler/transactor
+annotation), explore4.py (whole-.text RIP xref census), explore7.py
+(transactor family), explore8.py (FA call sites, loop simulation,
+brute-force disp32 scan for 0x14370, imm64/reloc searches),
+explore10.py (per-function pointer-load counts).

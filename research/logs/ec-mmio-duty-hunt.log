@@ -1,0 +1,152 @@
+baseline tach=109 temp=72
+ABOUT TO CALL disable EAX=0x34A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=3 EAX=0x1A3
+  -> EAX=0
+MMIO 0x03: tachBase=109 tachTest=255 temp=64 *** HIT ***
+ABOUT TO CALL relatch off=3 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=4 EAX=0x1A3
+  -> EAX=0
+MMIO 0x04: tachBase=255 tachTest=255 temp=63 
+ABOUT TO CALL relatch off=4 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=5 EAX=0x1A3
+  -> EAX=0
+MMIO 0x05: tachBase=63 tachTest=255 temp=62 *** HIT ***
+ABOUT TO CALL relatch off=5 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=6 EAX=0x1A3
+  -> EAX=0
+MMIO 0x06: tachBase=255 tachTest=255 temp=63 
+ABOUT TO CALL relatch off=6 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=7 EAX=0x1A3
+  -> EAX=0
+MMIO 0x07: tachBase=255 tachTest=255 temp=63 
+ABOUT TO CALL relatch off=7 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=8 EAX=0x1A3
+  -> EAX=0
+MMIO 0x08: tachBase=255 tachTest=255 temp=64 
+ABOUT TO CALL relatch off=8 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=9 EAX=0x1A3
+  -> EAX=0
+MMIO 0x09: tachBase=255 tachTest=191 temp=65 *** HIT ***
+ABOUT TO CALL relatch off=9 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=10 EAX=0x1A3
+  -> EAX=0
+MMIO 0x0A: tachBase=255 tachTest=255 temp=64 
+ABOUT TO CALL relatch off=10 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=11 EAX=0x1A3
+  -> EAX=0
+MMIO 0x0B: tachBase=255 tachTest=255 temp=65 
+ABOUT TO CALL relatch off=11 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=12 EAX=0x1A3
+  -> EAX=0
+MMIO 0x0C: tachBase=255 tachTest=255 temp=67 
+ABOUT TO CALL relatch off=12 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=13 EAX=0x1A3
+  -> EAX=0
+MMIO 0x0D: tachBase=255 tachTest=255 temp=67 
+ABOUT TO CALL relatch off=13 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=14 EAX=0x1A3
+  -> EAX=0
+MMIO 0x0E: tachBase=255 tachTest=255 temp=68 
+ABOUT TO CALL relatch off=14 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=15 EAX=0x1A3
+  -> EAX=0
+MMIO 0x0F: tachBase=255 tachTest=255 temp=71 
+ABOUT TO CALL relatch off=15 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=16 EAX=0x1A3
+  -> EAX=0
+MMIO 0x10: tachBase=255 tachTest=255 temp=76 
+ABOUT TO CALL relatch off=16 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=17 EAX=0x1A3
+  -> EAX=0
+MMIO 0x11: tachBase=255 tachTest=255 temp=77 
+ABOUT TO CALL relatch off=17 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=18 EAX=0x1A3
+  -> EAX=0
+MMIO 0x12: tachBase=255 tachTest=255 temp=78 
+ABOUT TO CALL relatch off=18 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=19 EAX=0x1A3
+  -> EAX=0
+MMIO 0x13: tachBase=255 tachTest=255 temp=78 
+ABOUT TO CALL relatch off=19 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=20 EAX=0x1A3
+  -> EAX=0
+MMIO 0x14: tachBase=255 tachTest=255 temp=81 
+ABOUT TO CALL relatch off=20 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=21 EAX=0x1A3
+  -> EAX=0
+MMIO 0x15: tachBase=255 tachTest=255 temp=81 
+ABOUT TO CALL relatch off=21 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=22 EAX=0x1A3
+  -> EAX=0
+MMIO 0x16: tachBase=255 tachTest=255 temp=70 
+ABOUT TO CALL relatch off=22 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=23 EAX=0x1A3
+  -> EAX=0
+MMIO 0x17: tachBase=255 tachTest=255 temp=81 
+ABOUT TO CALL relatch off=23 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=24 EAX=0x1A3
+  -> EAX=0
+MMIO 0x18: tachBase=255 tachTest=255 temp=75 
+ABOUT TO CALL relatch off=24 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=25 EAX=0x1A3
+  -> EAX=0
+MMIO 0x19: tachBase=255 tachTest=255 temp=75 
+ABOUT TO CALL relatch off=25 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=26 EAX=0x1A3
+  -> EAX=0
+MMIO 0x1A: tachBase=255 tachTest=255 temp=83 
+ABOUT TO CALL relatch off=26 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=27 EAX=0x1A3
+  -> EAX=0
+MMIO 0x1B: tachBase=255 tachTest=194 temp=71 *** HIT ***
+ABOUT TO CALL relatch off=27 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=28 EAX=0x1A3
+  -> EAX=0
+MMIO 0x1C: tachBase=255 tachTest=255 temp=83 
+ABOUT TO CALL relatch off=28 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=29 EAX=0x1A3
+  -> EAX=0
+MMIO 0x1D: tachBase=255 tachTest=255 temp=72 
+ABOUT TO CALL relatch off=29 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=30 EAX=0x1A3
+  -> EAX=0
+MMIO 0x1E: tachBase=255 tachTest=255 temp=83 
+ABOUT TO CALL relatch off=30 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL setfan preload off=31 EAX=0x1A3
+  -> EAX=0
+MMIO 0x1F: tachBase=255 tachTest=255 temp=72 
+ABOUT TO CALL relatch off=31 EAX=0x1A3
+  -> EAX=0
+ABOUT TO CALL enable (restore) EAX=0x35A3
+  -> EAX=0
+final tach=255 temp=72
+DONE

@@ -1,0 +1,34 @@
+baseline: temp=75C tach=109/116
+Applying CPU load for 30 s...
+under load: temp=81C tach=102/102
+ABOUT TO CALL disable EAX=0x34A3 EDX=0x0
+  -> EAX=0 (0x0) EDX=0
+after-disable t+1 EC err: EC read failed at offset 0xA8 (Win32 error 121)
+after-disable t+2: temp=64C tach=102/102
+ABOUT TO CALL set EDX=255 EAX=0x1A3 EDX=0xFF
+  -> EAX=0 (0x0) EDX=255
+after-EDX255 t+1: temp=79C tach=255/115
+after-EDX255 t+2: temp=80C tach=255/152
+after-EDX255 t+3: temp=80C tach=255/221
+after-EDX255 t+4: temp=81C tach=255/255
+after-EDX255 t+5: temp=82C tach=255/255
+ABOUT TO CALL set EDX=2 EAX=0x1A3 EDX=0x2
+  -> EAX=0 (0x0) EDX=2
+after-EDX2 t+1: temp=68C tach=255/255
+after-EDX2 t+2: temp=65C tach=255/255
+after-EDX2 t+3: temp=74C tach=255/255
+after-EDX2 t+4: temp=82C tach=255/255
+after-EDX2 t+5: temp=84C tach=255/255
+ABOUT TO CALL set EDX=1 EAX=0x1A3 EDX=0x1
+  -> EAX=0 (0x0) EDX=1
+after-EDX1 t+1: temp=80C tach=255/255
+after-EDX1 t+2: temp=67C tach=255/255
+after-EDX1 t+3: temp=66C tach=255/255
+after-EDX1 t+4: temp=82C tach=255/255
+after-EDX1 t+5: temp=83C tach=255/255
+ABOUT TO CALL enable (restore) EAX=0x35A3 EDX=0x0
+  -> EAX=0 (0x0) EDX=0
+after-restore t+1: temp=71C tach=102/222
+after-restore t+2: temp=67C tach=102/187
+after-restore t+3: temp=66C tach=102/134
+DONE

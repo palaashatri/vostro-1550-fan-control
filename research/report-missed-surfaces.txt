@@ -1,0 +1,273 @@
+MISSED-SURFACE HUNT — Dell Vostro 1550 (P18F), BIOS A06, AMI Aptio
+READ-ONLY static analysis only. No drivers run, no SMIs issued, no EC/MMIO
+writes, no flashing. Sources: docs\research.md (prior findings), DSDT-7.dsl,
+UEFIExtract dump (2 BIOS region, vol3 = 114 FFS / 98 UI-named modules),
+AMITSE form+string packages, Setup NVAR defaults (663 B), OememSmiCore_PE32.bin
+(ImageBase 0x180000000), kernel dell-smm-hwmon.c v6.6 (raw.githubusercontent).
+
+======================================================================
+HEADLINE — ONE NEW ACTIONABLE CANDIDATE (untested in correct encoding)
+======================================================================
+The prior live i8k write tests all used EAX=0x02A3 as "set fan"
+(app\smm-i8k-write*.ps1: EBX/ECX/EDX bytes 0-2 under 0x34A3 manual mode).
+In the kernel convention (drivers/hwmon/dell-smm-hwmon.c v6.6) 0x02A3 is
+I8K_SMM_GET_SPEED (read RPM) and 0x01A3 is I8K_SMM_SET_FAN. Static RE of
+OememSmiCore (dispatch table RVA 0x130AD, 15-byte entries) confirms three
+DISTINCT handlers:
+  0x00A3 GET_FAN    -> thunk 0x6488 -> RVA 0xD178
+  0x01A3 SET_FAN    -> thunk 0x6490 -> RVA 0xD244   <-- never write-tested
+                                                       under manual mode
+  0x02A3 GET_SPEED  -> thunk 0x6498 -> RVA 0xD32C   <-- all prior "set"
+                                                       tests hit THIS one
+  0x03A3 GET_TYPE   -> thunk 0x64A0 -> RVA 0xD020
+  0x04A3 GET_NOMSPD -> thunk 0x64A8 -> RVA 0xD428
+  0x34A3 MANUAL     -> thunk 0x6548 -> RVA 0x64B8
+  0x35A3 AUTO       -> thunk 0x6550 -> RVA 0x64FC
+
+01A3 handler (RVA 0xD244) differs from the analysed 02A3 stub in a crucial
+way: after the cmd-0xFA/mode-4 EC-window refresh (helper 0x11014, same as
+02A3's mode-3 refresh), it calls subfunction 0xCFDC with
+  CL=1 (EAX.b1), DL=EDX.b0, R8B=EDX.b1, R9=0, stack-arg=0.
+Subfunction 0xCFDC reshuffles to a second EC-window transaction helper
+0x114D4 which WRITES THE ARGUMENT BYTES INTO THE MMIO WINDOW before
+triggering:
+  window[0] = 0x2E (EC cmd),  window[2] = 1,  window[3] = EDX.b0,
+  window[4] = EDX.b1,  window[5..6] = stack bytes (0 / saved-reg),
+  poll window[0x4E]==0x55 then ==0 (same handshake as cmd 0xFA),
+  snapshot window[1..0x1F], restore window from pre-txn snapshot.
+The handler then caches EDX.b1 -> global [RVA 0x142EA] (initial 0xFF),
+which the 00A3 GET_FAN handler returns verbatim when != 0xFF — i.e. the
+BIOS itself treats EDX.b1 on 01A3 as the fan state/speed echo.
+Subfunction return (window[3] | window[4]<<8) becomes EAX.
+
+So on THIS BIOS the set-fan argument register is EDX (fan=EDX.b0,
+speed=EDX.b1), NOT EBX as in the kernel's i8k_set_fan
+(EAX=0x01A3, EBX=fan|(speed<<8) — EBX is only snapshotted to globals
+0x1481C/0x1482C by this handler, never forwarded to window[3]/[4]).
+
+What WAS actually tested for 01A3:
+  app\smm-i8k-test.ps1 : 0x01A3 EBX=0 and EBX=0x100 (auto mode still on,
+                         no tach sampled afterwards) -> EAX=0 both.
+  app\smm-i8k-test2.ps1: 0x01A3 EDX=0x100, ECX=1 (auto mode on, no
+                         tach-after) -> EAX=0 both.
+Neither engaged manual mode (0x34A3) nor watched EC tach 0x94/0x95
+afterwards, so both are inconclusive. The exhaustive EBX/ECX/EDX sweeps
+in smm-i8k-write*.ps1 were all against 0x02A3 (GET_SPEED): they could
+never have changed fan speed, and their "stub" conclusion describes the
+0xD32C handler, not 0xD244.
+
+Also never replicated directly: prior MMIO probes used only cmd 0xFA
+(mode 4 / mode 3). The cmd-0x2E transaction (window[2]=1,
+window[3]=fan, window[4]=speed, window[0]=0x2E, poll [0x4E]) was never
+issued from OS context either.
+
+RECOMMENDED parent live test (NOT run here — static hunt only), one SMI
+per elevated run per revised protocol, temp guard, finger on power:
+  1. baseline EC tach (0x94/0x95) + temp (0xA8), under load
+  2. EAX=0x34A3 (manual on)            [prior-proven to engage]
+  3. EAX=0x01A3, EDX=0x000 (fan0 lvl0), EDX=0x100 (lvl1), EDX=0x200 (lvl2)
+     — sample tach after each; also one EBX=0x200 variant for completeness
+  4. EAX=0x35A3 (restore auto) in finally
+Caveat: EC cmd 0x2E mode-1 semantics are inferred from the handler (for
+0x02A3 the same helper with window[2]=2 returns RPM in window[3]/[4],
+so mode distinguishes set-vs-get); the EC may still ignore it. Only the
+live tach response decides. But this is the one correct-encoding test
+the prior campaign missed.
+
+======================================================================
+ITEM 1 — ACPI _DSM / thermal objects: DEFINITIVE NEGATIVE (2 examined)
+======================================================================
+DSDT (DSDT-7.dsl, ~10.4k lines): exactly ONE _DSM (line 7703) under
+\_SB.PCI0.SAT0.PRT4 (SATA port 4), GUID bdfaef30-aebb-11de-8a39-
+0800200c9a66 (standard SATA _DSM): fn0 query (PFLV), fn1 GZPS(0x1D)
+read, fn2/fn3 port power on/off via GPS3/GPE3/GL08. Not thermal/fan.
+Thermal zone \_TZ.THM (line 9861): only _CRT = GINF(0x12) and
+_TMP = THML ? GINF(0x12)+1 : GINT(0x04). No _PSV/_ACx/_TC1/_TC2 and
+NO fan objects anywhere: _FIF/_FST/_FPS/_FSL = 0 hits in DSDT.
+No PNP0C09 / EmbeddedControl region (consistent with prior findings).
+
+All 12 SSDTs in the dump disassembled with iasl (work\missed\*.dsl):
+  TrmRef/PtidDevc (1200B, FFS 66) — THE only thermal-adjacent SSDT.
+    Device \_SB.PTID, _HID INT340E, _STA=0x0F. Live-loaded on this
+    machine (identical 1200B table in iasl-work\SSDT-5.bin from the OS).
+    TSDL/PSDL/OSDL descriptor packages name "Heat Exchanger Fan
+    Temperature" and "CPU Fan Speed"/"RPM", BUT every accessor is a
+    stub: TSDD/PSDD/OSDD return packages of 0x80000000 (invalid);
+    WPMD(size==0x1A ? 0 : -1) has NO side effect (no EC/SMI call);
+    ISPC/ENPC/RPCS/RPEC return 0; RPMD returns empty buffer; PADT
+    returns static package. No _DSM/_WDG. Nothing writable in AML.
+  SgRef/SgTabl (FFS 69): GFX0 _DSM GUID 7ed873d3-c2d0-4e4f-a854-
+    0f1317b01c2c (switchable-graphics MXIF/SGMD). Not thermal.
+  OptRef/OptTabl + NvdRef/NvdTabl (FFS 72): GFX0 _DSM forwards to HDSM
+    (GUIDs 95db88fd..., a486d8f8..., 4004a400... = NVIDIA Optimus) and
+    a PNP0C14 WMI1 device (see Item 2). Graphics only, no fan strings.
+  AmdTabl (FFS 72): no _DSM/_WDG/thermal.
+  PmRef x7 (FFS 97): CPU PM _OSC_ToUUID (4077a616-...) + IST/TST/CST.
+    No _DSM, no thermal objects.
+No other _DSM, _FIF/_FST/_FPS/_FSL/_PSV appear in any SSDT.
+
+======================================================================
+ITEM 2 — WMI classes/GUIDs beyond Dell BDat/BFn/QDat: DEFINITIVE NEGATIVE
+======================================================================
+_DWG inventories parsed byte-exact:
+  DSDT \_SB.AMW0 (PNP0C14, _UID 0), 6 entries x 20B:
+    AA 8d9ddcbc-a997-11da-b012-b622a1ef5492 (BDat, instance 0)
+    BA a80593ce-a997-11da-b012-b622a1ef5492 (BFn/DoBFn, flags 2)  [tests]
+    ?? 9dbb5994-a997-11da-b012-b622a1ef5492 (query, id 0xD0, inst 8)
+    BC a3776ce0-1e88-11db-a98b-0800200c9a66 (inst 0)
+    MO 05901221-d566-11d1-b2f0-00a0c9062910 (MOF GUID)
+    BD 77bd0728-2e34-478c-b625-67f02a7e4897 (BFn2, flags 2)
+  = the already-exhausted Dell SMBIOS token transport only.
+  OptTabl \_SB.PCI0.WMI1: 1 entry f6cb5c3c-9cae-4ebd-b577-931ea32a2cc0
+    (MX, method WMMX) — NVIDIA MXM/Optimus.
+  NvdTabl \_SB.PCI0.WMI1: 9 entries — same MX GUID + 7 NVIDIA query
+    GUIDs (ids 0xD0/0xD9/0xDB/0x80/0x81/0x86/0x87) + XM. Graphics only.
+GUID byte-pattern scan of ALL decompressed dump bodies (vol3):
+  MSAcpi Fan  abbc0f6d-8ed1-11d1-b21a-00a0c90f3352 : 0 hits
+  MSAcpi Thm  abbc0f6c-8ed1-11d1-b21a-00a0c90f3352 : 0 hits
+  fragment 6d0fbcab                                 : 0 hits
+  Dell GUIDs above: only in AmiBoardInfo PE32 (embeds the AMW0 AML,
+  offsets ~0x8E3D+) and the DSDT/SSDT tables themselves.
+Raw-ROM scan also 0 (expected — sections are Tiano-compressed; the
+decompressed-body scan is the authoritative one).
+Case-insensitive UTF-16LE+ASCII scan of every vol3 body for
+fan|thermal|cooling|performance|temperature|overheat|ventilat:
+ONLY hits are (a) PTID SSDT descriptors ("Heat Exchanger Fan
+Temperature", "CPU Fan Speed"), (b) FFS 103 SMBIOS template string
+"CPU Internal Temperature", (c) AMITSE PE32 battery/adapter warnings
+("The system will adjust the performance to match the power
+available."). Without _FIF/_FST fan devices, Windows MSAcpi_Fan
+cannot exist here regardless.
+
+======================================================================
+ITEM 3 — Setup (NVAR) fields at the 16 token-bank offsets: NEGATIVE
+======================================================================
+Setup variable defaults (StdDefaults\0 Setup\body.bin, 663B, GUID
+EC87D643-EBA4-4BB5-A1E5-3F3E36B20DA9) at the bank storage offsets:
+  0x272=00 0x273=00 0x276=00 0x30=00 0x31=00 0x32=01 0x33=01 0x34=01
+  0x35=07 0x36=01 0x37=01 0x38=01 0xB5=04 0x5A=01 0x2A=00 0x01=01
+  (0x30..0x38 = mostly-01 enable-style bytes, 0x35=07 multi-bit;
+   live values for idx 0/2 differed per prior research.)
+Naming evidence:
+  * AMITSE string package (FFS 56, section 97E409E6, 25086B) fully
+    enumerated: 360 en-US strings (work\missed\amitse-strings.txt).
+    Menus are Main/Wireless/Battery/Security/Boot/Exit (+help stubs
+    for Advanced). ZERO strings contain Fan/Thermal/Cooling/
+    Performance/Temperature. No prompt exists that could name a
+    fan field.
+  * AMITSE IFR package (FFS 56, section FE612B72, 84300B, "$SPF"):
+    VarStore name table enumerated (Setup, PlatformLang, Timeout,
+    UserDefaults, ErrorManager, AMITSESetup, IDESecDev, BootOrder,
+    LegacyDevOrder, DelBootOption, AddBootOption, BootManager,
+    BootNowCount, LegacyDev, AMICallback, LegacyGroup,
+    SetupSaveState, SystemAccess, DellPwdJumper, UsbSupport,
+    HideSetupItem, OptVar, Shell, SetupCpuFeatures,
+    SetupPlatformData, SbPlatformData, TdtAdvancedSetupDataVar,
+    IccAdvancedSetupDataVar, SetupSnbPpmFeatures, NBPlatformData,
+    FixedBoot(Name/Num), OdmSetupItem) — none thermal/fan.
+    u16LE pattern scan of the IFR body: 0x0272/0x0273/0x0276 occur
+    0 times (not IFR questions at all — reserved/hidden tail bytes
+    of the 663B struct); 0x30-0x38/0xB5/0x5A/0x2A hits all fall inside
+    u32 file-offset tables / form-header help-id fields (verified by
+    hexdump context), not question VarOffset fields. Full AMI-IFR
+    question decode was not completed (proprietary $SPF container:
+    package offset tables + form headers, no plain opcode stream),
+    but with zero fan/thermal strings in the package, no question
+    can be fan-named.
+  * AMITSE PE32 UTF-16 strings: only the two battery-adapter
+    "performance" warnings above.
+Conclusion: no token-bank offset is fan/thermal named in Setup.
+(Consistent with prior live token writes idx0/2/8/13 + 0x8000 showing
+zero tach effect — cited, not repeated.)
+
+======================================================================
+ITEM 4 — Linux dell-smm-hwmon / i8kutils for Vostro 1550: NEGATIVE for
+this exact model; the driver convention is the Item-0 finding above.
+======================================================================
+kernel v6.6 drivers/hwmon/dell-smm-hwmon.c (fetched raw):
+  * Probe table i8k_dmi_table includes {Dell Inc. + PRODUCT_NAME
+    substring "Vostro"} -> a Vostro 1550 matches for READING
+    (temp 0x10A3, fan status 0x00A3, RPM 0x02A3 — all prior-proven
+    live on this machine).
+  * i8k_whitelist_fan_control (manual/auto toggle codes) contains
+    ONLY: Latitude 5480, E6440, E7440, Precision 5530, Precision 7510,
+    XPS 13 7390 — all with the single pair I8K_FAN_34A3_35A3.
+    Vostro 1550 is NOT whitelisted (no patch/report found for it);
+    stock kernel therefore exposes no pwm1_enable on this model.
+    (Newer kernels add 0x30A3/0x31A3 pairs for other models; the
+    1550's own table above shows 0x30A3/0x31A3/0x32A3/0x33A3 handlers
+    exist but 0x34A3/0x35A3 are the proven pair here.)
+  * Kernel set-fan encoding: EAX=0x01A3, EBX=fan|(speed<<8),
+    speed 0..fan_max (2). See Item 0: this BIOS's 01A3 handler
+    forwards EDX.b0/EDX.b1 instead — a vendor deviation that also
+    explains why upstream-style EBX tests showed nothing.
+  * No web report of working fan control on the Vostro 1550 itself.
+    Neighbours only: Vostro 3560 (i8k 3-mode works, Dell community),
+    Vostro 3360 (blacklisted: ~500ms SMM freezes), Vostro 3450
+    (Dolnor: direct EC-RAM map, does not transfer — prior research),
+    Arch thread "Dell Vostro fan control mystery" (model unspecified,
+    2013, anecdotal). Nothing model-specific to contradict Item 0.
+
+======================================================================
+ITEM 5 — Other dump modules suggesting fan/thermal/EC-SMBus control
+======================================================================
+Full FFS inventory (vol3: 114 files, 98 UI names). No ThermalDxe,
+EcDxe or SmmBios module exists. Candidates examined, with evidence:
+  AmiDtsPolicy (FFS 74, PE32 3264B): DXE-only DTS policy stub;
+    strings only Setup/en-US/DV15VA06.rom + EFI errors. No ACPI/WMI.
+  EcPs2Kbd (FFS 75, PE32 4160B): EC PS/2 keyboard DXE; no port/fan
+    strings. Pre-OS only.
+  AcpiPlatformSmi (FFS 64, 4192B) / SBSMI (FFS 16, 7680B) /
+    SmmControl, SleepSmi, PchSmiDispatcher etc.: generic AMI SMI
+    modules; strings Setup/en-US/rom-name only. No fan/thermal/WMI.
+  PowerManagement (FFS 96, PE32 15968B, zero strings) /
+    PowerManagementDxe (FFS 99, 1664B): ACPI power DXE stubs; no
+    thermal/fan/EC strings (CI scan negative).
+  PchSmbusDxe (FFS 32) / PchSmbusSmm (FFS 36): PCH SMBus host drivers;
+    CI scan negative for fan/thermal/EC. (EC sits on LPC 62/66 here,
+    not SMBus-hosted.)
+  AmiBoardInfo (FFS 8, PE32 43552B): EMBEDS the DSDT AML incl. AMW0
+    _WDG GUIDs/SX10/SX11/WMI8/QSB0-7 (the known Dell WMI device) and
+    installs ACPI tables. No additional WMI/thermal surface.
+  FFS 103 DAF4BF89 (3284B, section AB56DC60): SMBIOS template data
+    ("Vostro 1550", "CPU Internal Temperature" = SMBIOS sensor
+    string). Read-only reporting data, not a control path.
+  GUID-named FFS identified: 0=microcode, 1=DXE PE32 (no UI/strings),
+    2=string pkg, 46=DMAR table, 57=BM logo bitmap, 59=raw 695B,
+    66=PTID SSDT, 69=SgTabl SSDT, 71=MXM_ struct, 72=Opt/Nvd/Amd
+    SSDTs, 83=$IMB block, 84=raw PE32 180KB (Computrace-class text;
+    only "performance" hit is privacy boilerplate), 97=PmRef SSDTs,
+    107=raw 976B, 113=NVAR StdDefaults store. None fan-related.
+  OememSmiCore_PE32.bin extra strings (not in prior report):
+    ASCII "ProcessorFan" @73436 between "DELLDIAG..." and battery-
+    vendor strings (Samsung SDI/Motorola/Panasonic...), and UTF-16
+    "ProcessorFan/MotherboardFan/VideoFan/ChipsetFan" @82644+.
+    Context = Dell diagnostics (ePSA) device-name table inside the
+    SMM module. Labels only; the dispatch tables (prior RE) contain
+    no fan-name-driven handler beyond the ??A3 set already covered,
+    and no ACPI/WMI exposure. Not an OS surface.
+
+======================================================================
+BOTTOM LINE
+======================================================================
+Items 1, 2, 3, 5: definitive negatives (every _DSM/_WDG/SSDT, every
+string/GUID in the decompressed firmware, every module name checked).
+Item 4: no model-specific working report; stock kernel reads but does
+not whitelist this model.
+ONE new actionable surface (Item 0): EAX=0x01A3 with EDX=fan|(speed<<8)
+(handler RVA 0xD244 -> CFDC -> EC cmd 0x2E, window[2]=1,[3]=fan,[4]=
+speed), tested previously only without manual mode / tach-after and
+only via EBX. Static evidence is strong that this is the intended
+set-fan path (incl. the 142EA echo used by GET_FAN); whether the EC
+firmware honours mode-1 cmd 0x2E is the remaining live question.
+Direct-MMIO equivalent if preferred: window[2]=1, [3]=fan, [4]=speed,
+[0]=0x2E, poll [0x4E] 0x55->0 (never previously issued; prior MMIO
+probes used cmd 0xFA only).
+
+Artifacts (read-only analysis outputs):
+  C:\Users\dellwithit\AppData\Local\Temp\opencode\iasl-work\missed\
+    SSDT*.dsl (12 disassembled SSDTs), amitse-strings.txt,
+    guid-string-scan2.txt, ci-scan.txt, mods-out.txt, mods2-out.txt,
+    handler01a3-out.txt, handler01a3b-out.txt, helper-out.txt,
+    helper2-out.txt (+ .py sources)
+Repo untouched.

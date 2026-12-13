@@ -1,0 +1,359 @@
+Dell Vostro 1550 EC firmware (Insyde KBC/EC, ITE-family) - fan duty static analysis
+================================================================================
+Method: READ-ONLY file analysis only. No drivers, no SMI, no EC register writes,
+nothing run on hardware. Custom table-accurate 8051 decoder written for this
+task (work\dis8051.py in temp; py8051 pip package is a CFFI wrapper needing a
+compiled .so absent from its sdist and unusable on this Windows/portable
+Python, so a decoder was written from the standard 8051 opcode map - lengths
+verified against Turbo51/Keil tables). Capstone (present, v5.0.7) has no 8051.
+
+================================================================================
+1. EC BINARY IDENTIFICATION (conclusive)
+================================================================================
+The EC/KBC firmware is NOT an FFS file. It is the BIOS-region "Padding
+(Non-empty)" blob between BIOS region start and the first firmware volume:
+
+  ROM offset .. 0x180000 .. 0x1B0000 (0x30000 = 196608 bytes verbatim)
+  Candidate ... C:\Users\dellwithit\AppData\Local\Temp\opencode\re\ec-candidate.bin
+                (byte-identical to ROM[0x180000:0x1B0000], verified by SHA-256
+                 5ed70516e6e709c8eac796629534f0e28450d950a56a8ede9bbbf2aa33d69077,
+                 CRC32 0x6FB4D4D6 - matches UEFIExtract report)
+  Header ...... first 0x100 bytes at ROM 0x180000 (see below)
+  Payload ..... cand+0x100 .. cand+0x16805  (ROM 0x180100..0x196805, 91909 bytes)
+  EC flash .... cand+0x0 .. cand+0x20000    (128 KiB image: header+payload+0xFF pad
+                                             to 0x20000; SHA256 136a3cdf72edfea2...)
+  After ....... cand+0x20000..0x30000 is a separate "$TAG" gap sector
+                (ROM 0x1A0000, ~0x00-filled, "IMAGESERVER1" at cand+0x21217) -
+                NOT EC code. Trim at 0x20000 for a pure EC flash image.
+
+Header (cand+0x00, verified by recomputation):
+  +0x00 u32 0x1678        (5752; x16 = 0x16780 ~= payload size)
+  +0x04 u32 0x4E          (78)
+  +0x08 DE 07 02 01 00 00 24 03 60 05 00 00 00 01 02 00 82 B3 00 00
+  +0x40 u32 0x388 (904)
+  +0x44 bytes 36 8D 64 00 -> low16 0x8D36 = CHECKSUM:
+        sum16(cand[0x100:0x16805]) = 0x8D36  (recomputed, exact match;
+        ranges 0..0x16805 and 0..0x20000 do NOT match). 1/65536 collision
+        odds + 0x100 alignment => payload bounds above are correct.
+  +0x48 E0 00 E0 00
+  +0x50 "$ML0W.DV.HR$"    (Insyde EC header model marker, cf. DVHR below)
+
+Identifying strings (cand offset; ROM = cand + 0x180000):
+  cand+0x00136 "Copyright 1996-1999, all rights reserved"
+  cand+0x00160 "Insyde Software Corp."
+  cand+0x150BA "KBC CORE" "4.00.06" "04/27/06" "0000"
+               "KBC OEM " "0.02.01" "03/11/03" "2667"   (preceded by 0x88DD tags)
+  cand+0x151FC "0W.DVHR.00.17 "   <-- ONLY occurrence of "DVHR"/"0W.DVHR" in the
+               entire 4 MiB ROM (ASCII and UTF-16LE). Exact match for the live
+               EC-RAM version string at EC RAM 0xF0. Context: "W!KB0W.DVHR.00.17 \x00"
+  cand+0x15760 battery vendor table: "DELL SONY SANYO PanasonicSONY_OLD SDI SMP-LGC
+               2.MOTOROLA DP-LGC84..." (smart-battery gas-gauge data = EC/KBC data)
+No standalone "ITE" string exists in the ROM (4 hits are all inside
+"EFI_WRITE_PROTECTED"/"EFI_WARN_WRITE_FAILURE"); ITE attribution rests on the
+KBC/EC strings + 8051 opcode density (below) + LPC 0x62/0x66 context. The
+firmware vendor is Insyde (KBC CORE + KBC OEM split); board config is in the
+OEM tables at cand+0x15000..0x16800.
+
+8051 plausibility (payload cand+0x100..0x16805, 91909 bytes):
+  byte 0x12 LCALL 3396 (3.69%), 0x02 LJMP 1185 (1.29%), 0x22 RET 774 (0.84%),
+  0x90 MOV DPTR,#imm16 492 (0.54%), 0x80 SJMP 456 (0.50%)
+  vs 0.06%/0.14% LCALL density in BMP/graphics control blobs in the same ROM.
+  Byte 0x00 is most common (16424, 18% - u16 data tables), then 0x10, 0x12, 0x71.
+  Caveat: 0x75 MOV direct,#imm occurs only 45 times and 0x12 0x00 0x00 (LCALL 0)
+  occurs 1918 times - see section 2; naive linear disassembly does NOT stay
+  coherent, which is itself a finding (banking/trampolines + interleaved data,
+  or Insyde CORE table-driven dispatch - see below).
+
+================================================================================
+2. ENTRY POINT / RESET VECTOR - NOT FOUND (exhaustive negative results)
+================================================================================
+No classic 8051 reset vector exists at any plausible base:
+  * cand+0x100 (payload start, PC0 if header stripped): bytes are a u16 DATA
+    TABLE, not LJMP:
+      +100: 04 00 0a 00 7f 00 01 00 94 0e 70 00 01 00 e4 0e
+      +110: 14 00 c0 10 00 5a 14 00 90 00 14 00 80 20 b0 26
+      +120: 10 01 14 00 80 00 70 00 03 00 d4 49 14 00 a0 10
+      +130: 10 00 e0 00 46 00 "Copyright 1996-1999..."
+    Linear sweep from +0x100, +0x17E (after copyright string), and every other
+    offset (see scoring below) desyncs within a few instructions.
+  * cand+0x0 (header as code): 78 16 MOV R0,#16h; 00 00; 4E ORL A,R6; ...
+    DE 07; 02 01 00 LJMP 0100h ... then header fields; at +0x100 the same
+    data table. Not a reset sequence.
+  * Bank-aligned bases cand+0x8000 (ROM 188000) and cand+0x10000 (ROM 190000):
+    mid-stream bytes, no vector table (e.g. +0x8000: 94 10 b0 24 80 ff e3 10
+    b0 20 7f 00 13 00 00 71... = SUBB A,#10h; ANL C,/24h; SJMP $ ...).
+  * Vector-table scan (strict): for every base B in ROM 0x180000..0x1B0000 and
+    whole ROM, require LJMP (02h) at B+0,B+0Bh,B+13h,B+1Bh,B+23h,B+2Bh,B+33h...
+    (8-byte spaced interrupt vectors). No true vector table found; all hits
+    are false positives inside repetitive code templates (below).
+  * Startup idiom scan: MOV SP,#imm (75 81 xx) occurs 0 times in the payload;
+    MOV IE,#imm (75 A8) 0 times; MOV PSW (75 D0) 0 times. SP/IE are not set
+    with the standard SFR immediates, or entry is not in this image layout
+    (e.g. BIOS ECSPI PEI stub at ROM 0x3D52A0, PE32 at 0x3D5308, may rearrange
+    banks when flashing the EC SPI chip - that PEI was located but not traced).
+
+Coherence scoring (brute force, every start offset cand+0x100..0x14800,
+250 instructions each, penalising AJMP/LCALL to page 0, conditional jumps with
++0 offset, self-jumps, undefined opcode A5h; rewarding RET/RETI/MOVX):
+  Best score overall is only ~65/250, at cand+0x87D and neighbours, e.g.:
+    0087d: 88 01   MOV 01h,R0
+    0087f: f2      MOVX @R0,A
+    00880: 10 06 9e JBC 06h,0821h
+    00883: 16      DEC @R0
+    00884: 0f      INC R7
+    00885: 88 41   MOV 41h,R0
+    00887: f2      MOVX @R0,A
+    00888: 40 06   JC 0890h
+    0088a: 9a      SUBB A,R2
+    00891: 81 02   AJMP 0C02h
+    00895: 88 00   MOV 00h,R0 ; f2 MOVX @R0,A ; 0f INC R7 ; 81 00 AJMP 0C00h ...
+  i.e. a repetitive template (INC R7 / MOV direct,R0 / MOVX @R0,A / AJMP page-C)
+  with direct operands 01,41,02,00,12,10,22,20,32,30,42,40,50,52,60,62,70,72,
+  80,82,90,92... - this is generated/init-style code or a data template, NOT a
+  clean linear function. No start offset yields a long coherent stream.
+
+Repetitive templates dominate the code area (cand+0x400..0x14800), e.g. at
+cand+0x800 and cand+0x2000 the same ~25-30 byte template recurs with only the
+register/constant bytes changing:
+  cand+0x820: 12 00 10 73 ba 64 81 42 12 00 00 73 bb 64 00 5d 01 27 1f c9
+              02 f8 12 00 10 73 bc 64 81 42 12 00 00 73 bd 64 00 5d 01 27
+              1f c9 04 f8 12 00 20 73 be 64 ff c0 71 f9 12 00 10 73 c0 64
+              81 42 12 00 00 73 c1 64 00 5d 01 27 1f c9 c6 f6 12 00 00 73
+              bf 64 00 5d 0f c9 c8 f6 1e 03 0f 88 01 f2 ...
+  cand+0x2079: 54 f0 61 46 59 00 b0 00 50 04 10 b4 58 ?? e2 10 ?? 58
+               01 ?? 01 00 c0 ?? 02 4f 60 1e 03 1e 01 40 ... (repeats)
+Frequent idioms (counts in payload): "12 00 00" LCALL 0 x1918,
+"12 00 00 71" x1069, "1e 03 1e 01" x219, "ee 0a" (MOV A,R6; INC R2) x367,
+"5d 00 5f" x368. Period analysis: at cand+0x2000, bytes at positions 1,3,5
+(mod 6) are strongly constrained (0x71/0x00/0x01, <35 unique values vs ~65 for
+other positions); at cand+0x800 mod-4/mod-8 columns are likewise constrained
+(0xF2,0x88,0x0F...). This is consistent with (a) banked Keil-style trampoline/
+dispatch code where LCALL 0 / LCALL 10h / LCALL 20h are common-bank entry
+points and JMP @A+DPTR (73h, recurring in templates) is a jump-table dispatch,
+interleaved with u16 data tables (MOVC tables), and/or (b) Insyde KBC CORE
+being a table-driven engine interpreting the OEM tables at cand+0x15000+.
+Either way, a bank-aware recursive disassembly with the correct PC<->flash
+bank mapping is required; that mapping could not be determined from the image
+alone (no vector table, no MOV SP idiom, >64KiB payload => banking by
+necessity, but bank base/order unstated in the 0x100 header).
+
+Deinterleave/transform hypotheses tested and rejected: even/odd byte streams
+(stride 2/3/4, all offsets), byte-pair swap, nibble swap, bit-reverse. None
+produces coherent 8051 code (strings also garble under stride>1, confirming
+the payload is byte-normal for data).
+
+================================================================================
+3. MAILBOX / EC-RAM HANDLER SEARCHES (raw byte-pattern, alignment-independent)
+================================================================================
+Searched the full payload (cand+0x100..0x16805) for every encoding that would
+compare/access the known mailbox/EC-RAM values. Results:
+
+  CJNE A,#0FAh        (B4 FA rel)      : 0 hits
+  CJNE Rn,#0FAh       (B8-BF FA rel)   : 1 hit  cand+0x1314A (see below)
+  CJNE A,direct=FAh   (B5 FA rel)      : 0
+  MOV A,#0FAh         (74 FA)          : 0
+  SUBB A,#0FAh        (94 FA)          : 0
+  ADD A,#0FAh         (24 FA)          : 0
+  MOV direct,#0FAh    (75 xx FA)       : 0
+  MOV A,#55h          (74 55)          : 1 hit  cand+0x236A (see below)
+  MOV direct,#55h     (75 xx 55)       : 0
+  ORL/ANL direct,#55h (43/53 xx 55)    : 0
+  CJNE A/Rn,#55h      (B4/B8-BF 55)    : 0
+  MOV direct=AEh,A    (F5 AE)          : 0     <- duty-mirror as direct: NONE
+  MOV A,direct=AEh    (E5 AE)          : 0
+  MOV AEh,#imm        (75 AE xx)       : 0
+  MOV A/F5 with A8h (temp), 94h/95h (tach): 0 each
+  MOV Rn,#A8h/#4Eh/#FAh (78-7F xx)     : 0 each
+  MOV Rn,#94h                          : 0
+  MOV DPTR,#xxAE / #AE.. / #xxA8 / #..A8 / #xx4E / #4E.. : 0, except
+  MOV DPTR,#71AEh     (90 71 AE)       : 3 hits cand+0x2946, 0x5C16, 0x9CFE
+                                         (contexts show "...12 00 90 71 ae 02
+                                          92 5d..." - misaligned operands in
+                                          templates, not a DPTR=0x71AE load
+                                          followed by MOVX; MOVX within 6
+                                          bytes after any 90 .. AE: 0 hits)
+  MOV R7,#AEh         (7F AE)          : 1 hit cand+0xA6DC, but in every
+                                         alignment except one it falls
+                                         mid-instruction (e.g. C0 7F PUSH 7Fh;
+                                         AE 12 MOV R6,12h) - false positive.
+  MOV SP,#imm (75 81)                  : 0 in whole payload
+
+The two non-zero hits, examined at every possible alignment:
+  * cand+0x1314A "B9 FA E3" = CJNE R1,#FAh,13130h in one alignment, inside a
+    repetitive dispatch template:
+      13147: 10 ff c0 JBC FFh,1310Ah
+      1314a: b9 fa e3 CJNE R1,#FAh,13130h
+      1314d: 10 ff c0 JBC FFh,13110h
+      13150: d7       XCHD A,@R1
+      13151: fa       MOV R2,A
+      13152: 12 00 00 LCALL 0000h
+      13155: 71 36    ACALL 13336h
+      13157: 0b       INC R3
+      13158: 20 06 94 JB 06h,130EFh
+      1315b: 10 af 73 JBC AFh,131D1h
+      1315e: 84       DIV AB
+      1315f: f7       MOV @R1,A
+      13160: e3       MOVX A,@R1 ...
+    R1 is not incremented in the loop body shown (INC R3 is), DIV AB recurs,
+    and the same "FF C0 B9 FA E3 10 FF C0 D7 FA 12 00 00 71 36 0B" template
+    repeats with different case constants - i.e. a generated multi-case
+    dispatch, of which FAh is one case constant among many (cf. AFh next).
+    It cannot be confirmed as THE mailbox-0xFA handler, and no code polls a
+    status byte at a fixed direct/XRAM offset near it in any alignment.
+  * cand+0x236A "74 55" = MOV A,#55h in all alignments landing boundaries
+    there, but the surrounding stream contains undefined opcode A5h, AJMP to
+    its own page, and templates ("61 45 f0 74 55 76 00 01 00 90 02 64 61 12
+    5a 32...") - MOV A,#55h is immediately followed by MOV @R0,#00h, not by a
+    MOVX/direct store of 55h to a status location. Not a credible
+    "status=0x55 busy" write.
+
+Conclusion of this section: the EC payload contains NO direct-immediate
+access to EC RAM offsets AEh/A8h/94h/95h/4Eh and NO CJNE/MOV/SUBB compare
+against FAh (except the single ambiguous template hit above). EC RAM/mailbox
+access in this firmware is therefore indirect (MOVX @DPTR/@Ri with pointer
+from a table/register, or via the Insyde CORE table engine), and cannot be
+traced to a concrete mailbox offset from linear disassembly. In particular
+there is no code pattern that reads a host-written duty byte at +0/+2 and
+applies it to a PWM register.
+
+================================================================================
+4. FAN / THERMAL TABLES IN ROM (concrete data found)
+================================================================================
+Immediately after the DVHR version string at cand+0x151FC, at cand+0x1520A:
+  byte table (16 bytes): 00 01 04 05 07 02 03 06 08 09 0A 0B 0B 0B 0B 0B
+  (a permutation/index table saturating at 0Bh - plausibly a fan-speed/mode
+   index mapping; format unconfirmed without CORE dispatch code)
+
+Then a series of u16-LE tables separated by 0000h words, cand+0x1521C..0x155FF.
+Temperature-like sequences stepping by 5 (19,24,29,34,39,44,49,54,59 and
+38,43,48,53...) are interleaved with larger values (891,808,641,595,536,691,
+323,201,1250,2960,5555...) that are consistent with duty/RPM/tach-period
+entries for a temp->duty curve. Verbatim groups (u16 LE, 0000h-separated):
+
+  cand+0x1521C ROM19521C: [5,14,891,891,19,24,29,34,891,39,44,49,54,891,59]
+  cand+0x1523C ROM19523C: [808,38,808,808,43,48,53,90]
+  cand+0x1524E ROM19524E: [5,10,15,20,641,641,25]
+  cand+0x1525E ROM19525E: [5,31,43,59,116,595,173,179,566,184,188,595,595,595,595]
+  cand+0x1527E ROM19527E: [5,10,15,20,25,30,35]
+  cand+0x1528E ROM19528E: [11,16,21,62,67,323,323,323,323,323,323,323,323,72,75]
+  cand+0x152B4 ROM1952B4: [201,201,201,201,18,18,18,18,201,25,30,35]
+  cand+0x152CE ROM1952CE: [7,19,60,60,23,27,31,35,60,39,43,52]
+  cand+0x152E8 ROM1952E8: [691,691,691,691,19,24,29,34]
+  cand+0x152FA ROM1952FA: [31,47,64,69,120,536,536,536,536,536,536,536,536,536]
+  cand+0x1531E ROM19531E: [150,31,39,43]
+  cand+0x15328 ROM195328: [3,46x45,48,48,46,46,6,512,1540,2568,3340,382,1283,2311,3083,12]
+                         (46 repeated = flat/default segment; 512,1540,2568,3340...
+                          = rising curve segment)
+  cand+0x15470 ROM195470: [87] / [59,7,75] / [11,22,33,61,84] /
+                         [5,58,69,107,113,130,135,178,183,187,277,191,275,213,277,109,109] /
+                         [28,109,107,109,107,109,109,107,107,109] /
+                         [10,135,144,153,162,171,180] /
+                         [9,18,27,35,46,56] /
+                         [9,18,27,36,45,54,127,63,72,81,90,99,108,127,117]
+  cand+0x15500 ROM195500: [4,16,8,12,16,16,20]
+  cand+0x15510 ROM195510 onward: repeating records
+        [1250,0, 5555,20,250,(300,250)xN,2960,0,0]  for N=0,1,2,3,4,5,6
+        e.g. cand+0x155C8: 5555,20,250,300,250,300,250,300,250,300,250,300,250,2960
+        (1250 = 0x04E2, 5555 = 0x15B3, 2960 = 0x0B90; the growing (300,250)
+         run with record count = record index is a classic indexed-curve
+         table structure)
+
+Preceding tables (context, same OEM block):
+  cand+0x15150: u16 table mostly 0x0141 (321) with interspersed rising values
+    0045,0051,005C,0071,0086,009E,00B0,00B9,00D0,00DE,00EC,0101,0106,0111,011B,012B
+    then 0000, then 7,13,38,44,87,93,127,133,11,0, 34,23,61,50, then DVHR string.
+  cand+0x150F8..0x15150: register-init-style pair table, e.g.
+    (07,05)(30,01)(07,06)(30,01)(07,11)(70,00)(30,01)(07,12)(70,00)(60,00)
+    (61,68)(62,00)(63,6C)(30,01)(07,17)(70,00)(60,00)(61,6A)(62,00)(63,6E)
+    (30,01)(07,0F)(60,12)(61,00)(F1,0B)(F0,E9)(F8,00)(F9,00)(FA,80)(FB,FE)
+    (F4,00)(F5,10)(F6,80)(F7,FE)(30,01)(07,1D)(60,12)(61,80)(F4,00)(F5,20)
+    (F6,80)(F7,FE)(30,01)(00,00)
+    Registers F0-F9/60-63 with values - plausibly the CORE's EC/KBC hardware
+    register initialisation table interpreted at boot. (Note FAh here is a
+    REGISTER address in a data pair, not a mailbox command compare.)
+  cand+0x14C00..0x150A0: u32 LE pointer-ish table, values 0x00013A08, 0x00013B0B,
+    0x00014850, 0x00014867... increasing into the code area (cand+0x13xxx/
+    0x148xx), then values ~0x00018C50-0x000195xx near cand+0x15000 - consistent
+    with an offset/relocation table for the CORE/OEM split, format unconfirmed.
+
+No table in the OEM block encodes a host-writable duty/mode location: the
+tables are read-only ROM curves (temp thresholds + duty/RPM-like values +
+register init pairs + version/battery strings). No mailbox-offset field
+(such as 0x4E status, +0 cmd, +2 mode) appears as a recognisable table key
+in the searched patterns (90 xx 4E / 78 4E / E5 4E-class patterns: 0 hits).
+
+================================================================================
+5. ANSWER: DOES EC ACCEPT A HOST-WRITTEN DUTY/MODE?
+================================================================================
+Within everything searchable in this image: NO host-writable fan duty/mode
+was found, and the evidence points to duty being computed internally from
+the ROM thermal tables above:
+
+  1. No instruction loads/stores EC RAM duty-mirror 0xAE, temp 0xA8, tach
+     0x94/0x95, or mailbox status 0x4E by any direct/MOVX-immediate encoding
+     (all zero hits, section 3). If the EC accepted a host duty at a fixed
+     EC-RAM offset, the consuming code would have to reference that offset;
+     no such reference exists in immediate form, and the only indirect
+     candidates (MOVX @R0/@R1 templates, DPTR values in templates) follow
+     table/register-init patterns with incrementing register addresses
+     (01,41,02,00,12,10,22,20... at cand+0x87D), not a fixed duty offset.
+  2. No compare against mailbox cmd 0xFA exists in immediate form (single
+     ambiguous template hit at cand+0x1314A, section 3, which is one case
+     constant in a generated dispatch - FAh also appears as a register
+     address in the OEM init table at cand+0x15138). The BIOS-side FA/mode/
+     status+0x4E protocol (per parent-session SMI analysis) is therefore
+     either handled by Insyde CORE's table-driven dispatch (cmd used as a
+     table index, not compared) or in banked code unreachable by linear
+     sweep - in neither case was a duty/mode field consumed.
+  3. The ROM contains multiple complete temp->duty/RPM curve tables
+     (section 4) with 5-degree temp steps - exactly the data an autonomous
+     EC thermal loop needs, with no accompanying host-duty parameter.
+  4. This matches live probing (parent session): writes to duty-mirror
+     0xAE are overwritten by firmware - i.e. 0xAE is an OUTPUT mirror of
+     the internally computed duty, consistent with (1)-(3).
+
+Caveat (important): because entry/banking could not be determined (section
+2), a banked/trampoline handler reached only via LCALL 0/LJMP @A+DPTR
+dispatch cannot be fully excluded by linear methods. A definitive exclusion
+requires (a) the ITE bank mapping for this Insyde image (likely from the
+ECSPI PEI flasher at ROM 0x3D5308 or the EC datasheet for the specific part),
+then (b) recursive bank-aware disassembly following LCALL 0/10h/20h and
+JMP @A+DPTR dispatch targets. What CAN be stated now: no host-duty/mode
+consumer exists in any directly searchable form, and all concrete fan data
+in the image is ROM-table-driven.
+
+PWM/tach ISR note: no tach-capture ISR could be identified (no vector table;
+no reference to 94h/95h in any encoding). PWM timer SFR patterns likewise
+could not be isolated - the OEM init pair table (cand+0x150F8) lists registers
+F0-F9/60-63/07/30/70 with values, which likely includes PWM/tach timer setup,
+but without CORE dispatch decoding those pairs cannot be attributed to fan
+PWM vs keyboard/PS2 timers.
+
+================================================================================
+6. SEARCH LOG (exact negatives, for reproducibility)
+================================================================================
+  * ROM-wide ASCII/UTF16: "DVHR" 1 hit (cand+151FC); "ITE" only WRITE_ false
+    positives; "Vostro" 1 hit at ROM 0x33DDF2 (board record, not EC carve -
+    that record is in a 0x54-byte raw file at ROM 0x33DDD8, ruled out).
+  * UEFI dump freeform/raw bodies (22 freeform files): DVHR only in
+    0 Padding\body.bin (= this blob). All other EC-sized candidates ruled
+    out by parallel locate agent (report-ec-locate.txt) - PE32/BMP/SSDT/font.
+  * Vector scan: strict LJMP-at-8-byte-slots, whole ROM: no true table.
+  * Startup idioms: 75 81 (MOV SP) 0; 75 A8 (MOV IE) 0; 75 D0 (MOV PSW) 0;
+    78 xx 81 xx (MOV R0/MOV SP) 0.
+  * Every-offset linear coherence score (cand+100..14800, 250 insns): best
+    ~65/250 at cand+87D - no coherent entry anywhere.
+  * Deinterleave (stride 2/3/4), pair-swap, nibble-swap, bit-reverse: rejected.
+  * Mailbox/duty immediates (section 3): all zero except two ambiguous
+    template hits (cand+1314A CJNE R1,#FAh; cand+236A MOV A,#55h), both
+    examined at all alignments and not credible as handlers.
+  * MOV DPTR,#imm16 with low/high byte AE/A8/4E: 0 (except 90 71 AE operand
+    coincidences). MOVX-after-DPTR-AE: 0.
+  * 75-direct-#imm total in payload: 45 occurrences (below random) - the
+    firmware does not use MOV direct,#imm for SFR/EC-RAM setup in searchable
+    form; setup is via the OEM pair table (cand+150F8) instead.
+
+Artifacts left in temp (repo untouched):
+  work\dis8051.py (8051 decoder), work\scan_*.py/final_checks.py/check55.py,
+  work\score_starts.py output, ec-candidate.bin (parallel agent's carve,
+  identity verified above). This report: re\report-ec-fw.txt.

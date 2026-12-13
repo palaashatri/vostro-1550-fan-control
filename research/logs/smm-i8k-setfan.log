@@ -1,0 +1,35 @@
+baseline: temp=70C tach=109/119
+Applying CPU load for 30 s...
+under load: temp=80C tach=102/102
+ABOUT TO CALL disable EC auto EAX=0x34A3 EBX=0x0 ECX=0x0 EDX=0x0
+  -> EAX=0 (0x0) EBX=0 ECX=0 EDX=0
+after-disable t+1: temp=81C tach=102/102
+after-disable t+2: temp=81C tach=102/102
+after-disable t+3: temp=74C tach=102/102
+ABOUT TO CALL set fan EDX=0x200 (speed2) EAX=0x1A3 EBX=0x0 ECX=0x0 EDX=0x200
+  -> EAX=0 (0x0) EBX=0 ECX=0 EDX=512
+after-speed2 t+1: temp=64C tach=255/124
+after-speed2 t+2: temp=74C tach=255/168
+after-speed2 t+3: temp=79C tach=255/252
+after-speed2 t+4: temp=80C tach=255/255
+after-speed2 t+5: temp=81C tach=255/255
+ABOUT TO CALL set fan EDX=0x100 (speed1) EAX=0x1A3 EBX=0x0 ECX=0x0 EDX=0x100
+  -> EAX=0 (0x0) EBX=0 ECX=0 EDX=256
+after-speed1 t+1: temp=82C tach=255/255
+after-speed1 t+2: temp=71C tach=255/255
+after-speed1 t+3: temp=66C tach=255/255
+after-speed1 t+4: temp=69C tach=255/255
+after-speed1 t+5: temp=81C tach=255/255
+ABOUT TO CALL set fan EDX=0x000 (speed0) EAX=0x1A3 EBX=0x0 ECX=0x0 EDX=0x0
+  -> EAX=0 (0x0) EBX=0 ECX=0 EDX=0
+after-speed0 t+1: temp=83C tach=255/255
+after-speed0 t+2: temp=84C tach=255/255
+after-speed0 t+3: temp=67C tach=255/255
+after-speed0 t+4: temp=80C tach=255/255
+after-speed0 t+5: temp=83C tach=255/255
+ABOUT TO CALL enable EC auto (restore) EAX=0x35A3 EBX=0x0 ECX=0x0 EDX=0x0
+  -> EAX=0 (0x0) EBX=0 ECX=0 EDX=0
+after-restore t+1: temp=71C tach=102/204
+after-restore t+2: temp=68C tach=102/171
+after-restore t+3: temp=68C tach=109/125
+DONE

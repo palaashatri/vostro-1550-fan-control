@@ -1,0 +1,53 @@
+baseline tach=109 temp=77
+
+=== candidate MMIO 0x9 ===
+orig byte = 0x46
+ABOUT TO CALL disable EAX=0x34A3 EDX=0x0
+  -> EAX=0
+after-disable: tach=[102,102] temp=69
+ABOUT TO CALL setfan (fan off expected) EAX=0x1A3 EDX=0x0
+  -> EAX=0
+fan-off: tach=[255,255,255] temp=69
+ABOUT TO CALL setfan preload=0xFF EAX=0x1A3 EDX=0x0
+  -> EAX=0
+preload 0xFF: tach=[255,255,255,255] temp=68
+ABOUT TO CALL setfan preload=0x80 EAX=0x1A3 EDX=0x0
+  -> EAX=0
+preload 0x80: tach=[255,255,255,255] temp=67
+ABOUT TO CALL setfan preload=0x40 EAX=0x1A3 EDX=0x0
+  -> EAX=0
+preload 0x40: tach=[255,255,255,255] temp=68
+ABOUT TO CALL setfan restored-byte EAX=0x1A3 EDX=0x0
+  -> EAX=0
+after-restore-byte: tach=[255,255] temp=68
+ABOUT TO CALL enable EAX=0x35A3 EDX=0x0
+  -> EAX=0
+after-enable: tach=[255,109,109] temp=69
+
+=== candidate MMIO 0x1B ===
+orig byte = 0x0B
+ABOUT TO CALL disable EAX=0x34A3 EDX=0x0
+  -> EAX=0
+after-disable: tach=[109,109] temp=68
+ABOUT TO CALL setfan (fan off expected) EAX=0x1A3 EDX=0x0
+  -> EAX=0
+fan-off: tach=[255,255,255] temp=67
+ABOUT TO CALL setfan preload=0xFF EAX=0x1A3 EDX=0x0
+  -> EAX=0
+preload 0xFF: tach=[255,255,255,255] temp=67
+ABOUT TO CALL setfan preload=0x80 EAX=0x1A3 EDX=0x0
+  -> EAX=0
+preload 0x80: tach=[255,255,255,255] temp=68
+ABOUT TO CALL setfan preload=0x40 EAX=0x1A3 EDX=0x0
+  -> EAX=0
+preload 0x40: tach=[255,255,255,255] temp=68
+ABOUT TO CALL setfan restored-byte EAX=0x1A3 EDX=0x0
+  -> EAX=0
+after-restore-byte: tach=[255,255] temp=68
+ABOUT TO CALL enable EAX=0x35A3 EDX=0x0
+  -> EAX=0
+after-enable: tach=[255,109,109] temp=69
+ABOUT TO CALL enable (final) EAX=0x35A3 EDX=0x0
+  -> EAX=65535
+final tach=109 temp=69
+DONE

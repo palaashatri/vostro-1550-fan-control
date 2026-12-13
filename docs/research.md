@@ -228,6 +228,20 @@ Findings:
   `0x01`–`0x7E`, in both auto and manual modes: zero tach response.
   The window's live area is only `0x00`–`0x1F`; the rest reads `0x00`/`0xFF`.
 
+- **i8k correction + EC firmware (subagent findings, `research/report-*.txt`):**
+  `0x02A3` is GET_SPEED; **SET_FAN is `0x01A3`** (handler `0xD244`), level
+  forwarded in EDX via EC cmd `0x2E`. Live: `0x34A3`+`0x01A3` reliably latches
+  the fan **off** (tach 255) for every EBX/ECX/EDX encoding tested, and
+  `0x35A3` restores auto — manual mode engages, but no non-zero duty is
+  reachable: the handler never writes a level into the EC transaction
+  window (proven instruction-level), direct MMIO preloads at every offset
+  `0x01`–`0x7E` with replicated transactions are inert, and post-latch
+  EC `0xAE` writes are ignored. EC firmware (`ec-candidate.bin`, Insyde
+  KBC `0W.DVHR.00.17`, 8051, banked/table-driven) computes duty from
+  internal ROM thermal tables; no host-writable duty/mode field exists
+  in any searchable form. Full reports: `research/report-ec-fw.txt`,
+  `report-ec-locate.txt`, `report-i8k-handler.txt`, `report-missed-surfaces.txt`.
+
 ### Final conclusion
 
 Four independent control surfaces were investigated exhaustively:
@@ -237,11 +251,14 @@ registers — **no writable setpoint/mode register exists** (every
 candidate is a firmware-owned mirror/counter/snapshot, proven by
 cold/hot capture + guarded write-probes + a ~200-offset sweep);
 (3) SX11 mailbox subcommands — info/status only; (4) legacy i8k SMM —
-interface works (temp reads exact, manual-mode engage/release succeed)
-but the set-fan handler never transmits a level to the EC, and direct
-MMIO window transactions replicating the BIOS's own protocol have no
-effect at any offset. **Fan speed cannot be overridden from the OS on
-this machine/BIOS combination.** The tray app therefore remains a
+interface works (temp reads exact, manual-mode engage/release succeed,
+set-fan latches manual-off) but no non-zero duty is reachable: the
+handler never transmits a level to the EC, direct MMIO window
+transactions replicating the BIOS's own protocol have no effect at any
+offset, and the EC firmware itself computes duty from internal ROM
+tables with no host-writable field. **Fan speed cannot be overridden
+from the OS on this machine/BIOS combination** (only off/auto via SMI,
+which is not a usable slider). The tray app therefore remains a
 monitor (EC temperature, tach, live EC grid) with the slider disabled
 by design. `DellSmi.ps1` retains the libsmbios-token implementation
 (with the bounds-check guard) for other BIOSes that do implement
