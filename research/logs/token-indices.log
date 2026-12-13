@@ -1,0 +1,43 @@
+baseline: temp=69C tach94=122
+ABOUT TO READ index 0
+idx 0: O1=0 O2=15 O3=0 O4=15
+ABOUT TO READ index 1
+idx 1: O1=0 O2=0 O3=0 O4=15
+ABOUT TO READ index 2
+idx 2: O1=0 O2=0 O3=0 O4=2
+ABOUT TO READ index 3
+idx 3: O1=0 O2=1 O3=0 O4=255
+ABOUT TO READ index 4
+idx 4: O1=0 O2=0 O3=0 O4=1
+ABOUT TO READ index 5
+idx 5: O1=0 O2=1 O3=0 O4=1
+ABOUT TO READ index 6
+idx 6: O1=0 O2=0 O3=0 O4=1
+ABOUT TO READ index 7
+idx 7: O1=0 O2=1 O3=0 O4=1
+ABOUT TO READ index 8
+idx 8: O1=0 O2=0 O3=0 O4=240
+ABOUT TO READ index 9
+idx 9: O1=0 O2=1 O3=0 O4=1
+ABOUT TO READ index 10
+idx 10: O1=0 O2=0 O3=0 O4=1
+ABOUT TO READ index 11
+idx 11: O1=0 O2=0 O3=0 O4=1
+ABOUT TO READ index 12
+idx 12: O1=0 O2=1 O3=0 O4=1
+ABOUT TO READ index 13
+idx 13: O1=0 O2=4 O3=0 O4=5
+ABOUT TO READ index 14
+idx 14: O1=0 O2=1 O3=0 O4=1
+ABOUT TO READ index 15
+idx 15: O1=0 O2=0 O3=0 O4=1
+ABOUT TO READ special 0x{0:X}
+special 0x8000: O1=0 O2=1 O3=0 O4=3
+ABOUT TO READ special 0x{0:X}
+special 0x8001: O1=0 O2=0 O3=0 O4=0
+ABOUT TO READ special 0x{0:X}
+special 0x8002: O1=0 O2=0 O3=0 O4=0
+ABOUT TO READ special 0x{0:X}
+special 0x8003: O1=0 O2=0 O3=0 O4=1
+after: temp=68C tach94=122
+DONE

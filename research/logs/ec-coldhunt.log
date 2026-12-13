@@ -1,0 +1,27 @@
+COLD1 (idle): temp(A8)=61 tach94=122 tach95=113 AE=15
+Applying CPU load for 90 s...
+HOT (loaded): temp(A8)=78 tach94=102 tach95=102 AE=26
+Idling 120 s for cooldown...
+COLD2 (cooled): temp(A8)=65 tach94=140 tach95=143 AE=23
+
+== registers differing HOT vs COLD2 (excluding known 94,95,A8,A9,AA,AC,AE) ==
+0x3C: hot=0 cold=-1 delta=1
+0x56: hot=-1 cold=3 delta=-4
+0x5E: hot=128 cold=-1 delta=129
+0x7E: hot=0 cold=64 delta=-64
+0x8B: hot=1 cold=6 delta=-5
+0xA0: hot=133 cold=130 delta=3
+0xC3: hot=78 cold=0 delta=78
+0xC4: hot=-1 cold=0 delta=-1
+0xCC: hot=0 cold=65 delta=-65
+0xE5: hot=78 cold=0 delta=78
+
+== known registers for reference ==
+0x94: hot=102 cold2=140
+0x95: hot=102 cold2=143
+0xA8: hot=78 cold2=65
+0xA9: hot=52 cold2=46
+0xAA: hot=38 cold2=37
+0xAC: hot=58 cold2=55
+0xAE: hot=26 cold2=23
+DONE

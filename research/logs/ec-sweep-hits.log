@@ -1,0 +1,9 @@
+offset 0x19: orig=0 test=255 tachBase=122.0 tachTest=140.0 tachAfterRestore=140 temp=60
+offset 0x21: orig=0 test=255 tachBase=98.0 tachTest=140.0 tachAfterRestore=140 temp=56
+offset 0x5B: orig=0 test=255 tachBase=111.0 tachTest=140.0 tachAfterRestore=140 temp=52
+offset 0x6B: orig=0 test=255 tachBase=110.7 tachTest=140.0 tachAfterRestore=140 temp=52
+offset 0x6E: orig=0 test=255 tachBase=111.0 tachTest=140.0 tachAfterRestore=140 temp=53
+offset 0x6F: orig=0 test=255 tachBase=111.0 tachTest=140.0 tachAfterRestore=140 temp=52
+offset 0x73: orig=0 test=255 tachBase=140.0 tachTest=111.0 tachAfterRestore=140 temp=54
+offset 0xD8: orig=0 test=255 tachBase=104.0 tachTest=122.0 tachAfterRestore=122 temp=69
+offset 0xDC: orig=0 test=255 tachBase=122.0 tachTest=104.3 tachAfterRestore=122 temp=68

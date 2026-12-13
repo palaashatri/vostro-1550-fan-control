@@ -1,0 +1,35 @@
+baseline: temp=73C tach=109/123
+Applying CPU load for 30 s...
+under load: temp=67C tach=102/103
+ABOUT TO CALL disable EC auto EAX=0x34A3 EBX=0x0 ECX=0x0
+  -> EAX=0 (0x0) EBX=0 ECX=0
+after-disable t+1: temp=65C tach=102/103
+after-disable t+2: temp=78C tach=102/103
+after-disable t+3: temp=80C tach=102/103
+ABOUT TO CALL set ECX=1 EAX=0x2A3 EBX=0x0 ECX=0x1
+  -> EAX=4752 (0x1290) EBX=0 ECX=1
+after-ECX1 t+1: temp=81C tach=102/103
+after-ECX1 t+2: temp=81C tach=102/103
+after-ECX1 t+3: temp=70C tach=102/103
+after-ECX1 t+4: temp=64C tach=102/103
+after-ECX1 t+5: temp=68C tach=102/103
+ABOUT TO CALL set ECX=2 EAX=0x2A3 EBX=0x0 ECX=0x2
+  -> EAX=4748 (0x128C) EBX=0 ECX=2
+after-ECX2 t+1: temp=79C tach=102/103
+after-ECX2 t+2: temp=80C tach=102/103
+after-ECX2 t+3: temp=81C tach=102/103
+after-ECX2 t+4: temp=81C tach=102/103
+after-ECX2 t+5: temp=78C tach=102/103
+ABOUT TO CALL set ECX=0x100 EAX=0x2A3 EBX=0x0 ECX=0x100
+  -> EAX=4758 (0x1296) EBX=0 ECX=256
+after-ECX100 t+1: temp=65C tach=102/103
+after-ECX100 t+2: temp=64C tach=102/103
+after-ECX100 t+3: temp=77C tach=102/103
+after-ECX100 t+4: temp=80C tach=102/103
+after-ECX100 t+5: temp=80C tach=102/103
+ABOUT TO CALL enable EC auto (restore) EAX=0x35A3 EBX=0x0 ECX=0x0
+  -> EAX=0 (0x0) EBX=0 ECX=0
+after-restore t+1: temp=70C tach=102/103
+after-restore t+2: temp=67C tach=102/103
+after-restore t+3: temp=66C tach=109/103
+DONE

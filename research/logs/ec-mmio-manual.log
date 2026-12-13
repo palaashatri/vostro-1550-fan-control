@@ -1,0 +1,42 @@
+baseline(auto): tach=[122,122,122] temp=62
+ABOUT TO CALL disable EAX=0x34A3
+disable -> EAX=0
+after-disable: tach=[122,122,122] temp=62
+--- MMIO flip-probe in MANUAL mode ---
+MMIO 0x03: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x04: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x05: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x06: orig=0x20 test=0xDF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x07: orig=0x37 test=0xC8 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x08: orig=0x58 test=0xA7 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x09: orig=0x46 test=0xB9 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x0A: orig=0x4A test=0xB5 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x0B: orig=0x4A test=0xB5 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x0C: orig=0x41 test=0xBE tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x0D: orig=0x32 test=0xCD tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x0E: orig=0x02 test=0xFD tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x0F: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x10: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x11: orig=0x01 test=0xFE tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x12: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x13: orig=0x64 test=0x9B tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x14: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x15: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x16: orig=0x55 test=0xAA tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x17: orig=0x2E test=0xD1 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x18: orig=0x30 test=0xCF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x19: orig=0x11 test=0xEE tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x1A: orig=0x9F test=0x60 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x1B: orig=0x0B test=0xF4 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x1C: orig=0x08 test=0xF7 tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x1D: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x1E: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+MMIO 0x1F: orig=0x00 test=0xFF tachBase=122 tachTest=122 delta=0.0 
+--- EC AE probe in MANUAL mode ---
+AE orig=16
+AE=200: tach=[122,122,122,122] temp=61
+AE restored: tach=[122,122] temp=61
+ABOUT TO CALL enable EAX=0x35A3
+enable -> EAX=0
+after-enable: tach=[122,122,122] temp=61
+DONE

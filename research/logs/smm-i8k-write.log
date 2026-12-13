@@ -1,0 +1,24 @@
+baseline: temp=78C tach=255/255
+ABOUT TO CALL disable EC auto EAX=0x34A3 EBX=0x0
+  -> EAX=0 (0x0) EBX=0
+after-disable t+1: temp=72C tach=255/255
+after-disable t+2: temp=69C tach=255/255
+after-disable t+3: temp=69C tach=255/255
+ABOUT TO CALL set fan level 2 EAX=0x2A3 EBX=0x2
+  -> EAX=65535 (0xFFFF) EBX=2
+after-level2 t+1: temp=70C tach=255/255
+after-level2 t+2: temp=70C tach=255/255
+after-level2 t+3: temp=69C tach=255/255
+after-level2 t+4: temp=69C tach=255/255
+ABOUT TO CALL set fan level 0 EAX=0x2A3 EBX=0x0
+  -> EAX=0 (0x0) EBX=0
+after-level0 t+1: temp=68C tach=255/255
+after-level0 t+2: temp=69C tach=255/255
+after-level0 t+3: temp=69C tach=255/255
+after-level0 t+4: temp=69C tach=255/255
+ABOUT TO CALL enable EC auto (restore) EAX=0x35A3 EBX=0x0
+  -> EAX=0 (0x0) EBX=0
+after-restore t+1: temp=69C tach=109/228
+after-restore t+2: temp=69C tach=109/194
+after-restore t+3: temp=70C tach=109/139
+DONE

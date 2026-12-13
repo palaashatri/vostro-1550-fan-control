@@ -1,0 +1,38 @@
+baseline: temp=73C tach=109/123
+Applying CPU load for 30 s...
+under load: temp=82C tach=102/103
+ABOUT TO CALL disable EC auto EAX=0x34A3 EBX=0x0
+  -> EAX=0 (0x0) EBX=0
+after-disable t+1: temp=64C tach=102/103
+after-disable t+2: temp=75C tach=102/103
+after-disable t+3: temp=79C tach=102/103
+ABOUT TO CALL set EBX=0x100 (lvl1 fan0) EAX=0x2A3 EBX=0x100
+  -> EAX=4744 (0x1288) EBX=256
+after-lvl1 t+1: temp=80C tach=102/103
+after-lvl1 t+2: temp=80C tach=102/103
+after-lvl1 t+3: temp=80C tach=102/103
+after-lvl1 t+4: temp=81C tach=102/103
+after-lvl1 t+5: temp=81C tach=102/103
+after-lvl1 t+6: temp=74C tach=102/103
+ABOUT TO CALL set EBX=0x200 (lvl2 fan0) EAX=0x2A3 EBX=0x200
+  -> EAX=4751 (0x128F) EBX=512
+after-lvl2 t+1: temp=64C tach=102/103
+after-lvl2 t+2: temp=74C tach=102/103
+after-lvl2 t+3: temp=79C tach=102/103
+after-lvl2 t+4: temp=81C tach=102/103
+after-lvl2 t+5: temp=81C tach=102/103
+after-lvl2 t+6: temp=82C tach=102/103
+ABOUT TO CALL set EBX=0x000 (lvl0 fan0) EAX=0x2A3 EBX=0x0
+  -> EAX=4762 (0x129A) EBX=0
+after-lvl0 t+1: temp=66C tach=102/103
+after-lvl0 t+2: temp=64C tach=102/103
+after-lvl0 t+3: temp=75C tach=102/103
+after-lvl0 t+4: temp=78C tach=102/103
+after-lvl0 t+5: temp=79C tach=102/103
+after-lvl0 t+6: temp=80C tach=102/103
+ABOUT TO CALL enable EC auto (restore) EAX=0x35A3 EBX=0x0
+  -> EAX=0 (0x0) EBX=0
+after-restore t+1: temp=69C tach=102/103
+after-restore t+2: temp=67C tach=102/103
+after-restore t+3: temp=66C tach=102/103
+DONE

@@ -1,0 +1,31 @@
+baseline: temp=71C tach94=109
+Applying CPU load for 30 s...
+under load: temp=81C tach94=102
+ABOUT TO CALL disable EAX=0x34A3 EBX=0x0 ECX=0x0 EDX=0x0
+  -> EAX=0 (0x0)
+after-disable t+1: temp=65C tach94=102
+after-disable t+2: temp=63C tach94=102
+ABOUT TO CALL EBX=0x20000 EAX=0x2A3 EBX=0x20000 ECX=0x0 EDX=0x0
+  -> EAX=4752 (0x1290)
+after-EBXb2 t+1: temp=77C tach94=102
+after-EBXb2 t+2: temp=79C tach94=102
+after-EBXb2 t+3: temp=80C tach94=102
+after-EBXb2 t+4: temp=80C tach94=102
+ABOUT TO CALL ECX=0x20000 EAX=0x2A3 EBX=0x0 ECX=0x20000 EDX=0x0
+  -> EAX=4755 (0x1293)
+after-ECXb2 t+1: temp=80C tach94=102
+after-ECXb2 t+2: temp=80C tach94=102
+after-ECXb2 t+3: temp=81C tach94=102
+after-ECXb2 t+4: temp=81C tach94=102
+ABOUT TO CALL EDX=0x20000 EAX=0x2A3 EBX=0x0 ECX=0x0 EDX=0x20000
+  -> EAX=4758 (0x1296)
+after-EDXb2 t+1: temp=80C tach94=102
+after-EDXb2 t+2: temp=65C tach94=102
+after-EDXb2 t+3: temp=64C tach94=102
+after-EDXb2 t+4: temp=71C tach94=102
+ABOUT TO CALL enable (restore) EAX=0x35A3 EBX=0x0 ECX=0x0 EDX=0x0
+  -> EAX=0 (0x0)
+after-restore t+1: temp=69C tach94=102
+after-restore t+2: temp=67C tach94=102
+after-restore t+3: temp=66C tach94=109
+DONE

@@ -1,0 +1,31 @@
+
+=== MMIO 0x3 orig=0x00 ===
+baseline: tach=[122,122,122] temp=61
+wrote 0x{0:X2} to MMIO 0x{1:X}
+val=0xFF: tach=[122,122,122,122] temp=61
+restored 0x{0:X2}
+restored: tach=[122,122] temp=61
+wrote 0x{0:X2} to MMIO 0x{1:X}
+val=0x80: tach=[122,122,122,122] temp=61
+restored 0x{0:X2}
+restored: tach=[122,122] temp=60
+wrote 0x{0:X2} to MMIO 0x{1:X}
+val=0x40: tach=[122,122,122,122] temp=60
+restored 0x{0:X2}
+restored: tach=[122,122] temp=60
+
+=== MMIO 0x13 orig=0x64 ===
+baseline: tach=[122,122,122] temp=59
+wrote 0x{0:X2} to MMIO 0x{1:X}
+val=0xFF: tach=[122,122,122,122] temp=59
+restored 0x{0:X2}
+restored: tach=[122,122] temp=59
+wrote 0x{0:X2} to MMIO 0x{1:X}
+val=0x80: tach=[122,122,122,122] temp=59
+restored 0x{0:X2}
+restored: tach=[122,122] temp=59
+wrote 0x{0:X2} to MMIO 0x{1:X}
+val=0x40: tach=[122,122,122,122] temp=59
+restored 0x{0:X2}
+restored: tach=[122,122] temp=59
+DONE

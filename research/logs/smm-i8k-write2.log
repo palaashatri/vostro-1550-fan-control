@@ -1,0 +1,23 @@
+baseline: temp=75C tach=109/123
+idle-check t+1: temp=68C tach=109/112
+idle-check t+2: temp=66C tach=109/110
+ABOUT TO CALL set fan EBX=1 EAX=0x2A3 EBX=0x1
+  -> EAX=65535 (0xFFFF) EBX=1 (0x1)
+after-EBX1 t+1: temp=66C tach=109/110
+after-EBX1 t+2: temp=66C tach=109/110
+after-EBX1 t+3: temp=65C tach=109/110
+after-EBX1 t+4: temp=66C tach=122/110
+after-EBX1 t+5: temp=65C tach=122/114
+ABOUT TO CALL set fan EBX=0x100 EAX=0x2A3 EBX=0x100
+  -> EAX=4302 (0x10CE) EBX=256 (0x100)
+after-EBX100 t+1: temp=65C tach=122/119
+after-EBX100 t+2: temp=64C tach=122/123
+after-EBX100 t+3: temp=64C tach=122/124
+after-EBX100 t+4: temp=64C tach=122/124
+after-EBX100 t+5: temp=66C tach=122/124
+ABOUT TO CALL enable EC auto (restore) EAX=0x35A3 EBX=0x0
+  -> EAX=65535 (0xFFFF) EBX=0 (0x0)
+after-restore t+1: temp=65C tach=122/124
+after-restore t+2: temp=64C tach=122/124
+after-restore t+3: temp=65C tach=122/124
+DONE
