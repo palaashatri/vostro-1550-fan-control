@@ -128,6 +128,58 @@ level; each level should be verified on this machine by watching EC tach
   fan levels; otherwise it falls back to the EC register backend (currently
   unmapped on this model, slider stays disabled - by design, no blind writes).
 
+### Static RE findings (OememSmiCore SMM module, BIOS A06 capsule)
+
+Method (per the `reverse-engineer-anything` skill): downloaded the official
+`1550A06.EXE` capsule (SHA-256 verified against Dell's published value),
+extracted the AMI UCP payload with platomav BIOSUtilities (`BIOS_00.bin`,
+4 MiB SPI image), parsed firmware volumes with UEFIExtract, carved the
+`OememSmiCore` FFS file (ROM offset `0x3024A0`) that UEFIExtract had not
+dumped, Tiano-decompressed its PE32 section, and disassembled with Capstone.
+
+Findings:
+
+- SMI `0x0D` dispatcher (in `OememSmiCore`): checks mailbox signature
+  (`cmp dword [rax+1], 'QSET'`), copies the 36-byte SmiObject out of the
+  EXBU mailbox, and dispatches via a 12-byte-entry table at RVA `0x12AB0`:
+  `{u16 class, u16 selector, u64 handler}`; no match → Output1 = −2.
+  Relevant entries: class0/sel0 → `0x1DA8` (read), class1/sel0 → `0x1EC8`
+  (write), class0/sel1+sel2 → `0x51E0`, class1/sel1 → `0x5228`,
+  class1/sel2 → `0x541C`, class0/sel3 → `0x2D58` (zeroes outputs).
+- **Sel0 read handler (`0x1DA8`) bounds-checks**: Input1 is a small token
+  *index*; `index < 16` reads bank-table entry `index` (table at RVA
+  `0x128B0`, 32-byte entries `{ptr, ptr, storageOffset, mask, min, max}`
+  pointing into the Setup variable), returns Output2=value, Output3=min,
+  Output4=max. Index ≥ 16 falls to special handler `0x1B1C`.
+- **Write handlers (`0x1EC8`, `0x5228`, `0x541C`) do NOT bounds-check**:
+  `entry = table + (Input1 << 5)`. Passing a libsmbios token ID such as
+  `0x02FD` reads entry #765 — out of bounds in SMM. **This is the freeze
+  root cause** (see below).
+- Sel1/sel2 read handler (`0x51E0`) is not a token read at all: for
+  Input1 low byte `0x10`–`0x12` it returns 1/1, otherwise it returns a
+  constant-ish byte from a helper with Output4 = 15. (Our sel1/sel2 reads
+  returning `O1=0, O2=15, O4=15` for every token were this handler.)
+- Special tokens `0x8000`–`0x8003` (Input1 low word, key `0x18000`+n):
+  read handler `0x1B1C` / write handler `0x1C38`. `0x8000` reads/writes an
+  NVRAM byte via accessor `0x5BE0/0x5E50` index `0x14` (max 3, write has a
+  precondition bit check); `0x8003` same at index 6 (max 1);
+  `0x8001`/`0x8002` go through subcall `0x4984` (struct `{0x11, 9, mode}`).
+- Generic fallthrough handler (`0x9F7C` read / `0xA0B4` write) handles
+  key `0x10000` (Input1=0: CMOS port 0x70/0x71 nibble games) and
+  `0x18005` (Input1=0x8005: reads the module's own UEFI variable).
+- **Libsmbios fan tokens (`0x02FD`, `0x0332`–`0x0335`, `0x0405`, `0xF600`)
+  are not implemented by this BIOS** (reads return −1 via the fallthrough).
+- Live token reads (class0 sel0) for indices 0–15 and specials
+  `0x8000`–`0x8003` all succeed and match the static tables. 14/16 bank
+  tokens match Setup-variable defaults at their storage offsets
+  (indices 0 and 2 differ from defaults). Candidate multi-value tokens
+  for empirical fan tests: index 13 (3-bit, cur 4/5), index 0 (cur 15/15),
+  index 2 (cur 0/2), index 8 (cur 0/240), special `0x8000` (cur 1/3).
+  Index 13 write test: applied and restored cleanly, tach unchanged —
+  not (immediately) a fan token. Remaining candidates are scripted in
+  `app/dell-token-candidates.ps1` (one call at a time, restore in
+  `finally`, tach monitored).
+
 ### Freeze incident (token write test, 2026-12-13)
 
 A batched elevated script (18 token reads at selectors 1/2, then token

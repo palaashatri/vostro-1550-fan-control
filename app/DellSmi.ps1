@@ -90,8 +90,28 @@ function Get-DellToken {
     return $null
 }
 
+function Assert-SafeTokenWrite {
+    # SAFETY (proven by static RE of OememSmiCore, BIOS A06): the write
+    # handlers index the 32-byte token bank table by raw Input1 with NO
+    # bounds check (class1 sel0/sel1/sel2). Passing a libsmbios token ID
+    # such as 0x02FD reads entry #765 out of bounds in SMM and hard-froze
+    # this machine. Only selector 0, Input1 in 0..15 (bank indices) or
+    # 0x8000..0x8003 (specials) are in-bounds writes on this BIOS family.
+    param([Parameter(Mandatory)][uint32]$Token, [uint16]$Selector = 0)
+    if ($Selector -ne 0) {
+        throw "Refusing token write with selector $Selector (only selector 0 is bounds-checked on this BIOS)."
+    }
+    if (($Token -gt 15) -and ($Token -lt 0x8000)) {
+        throw "Refusing token write Input1=0x$($Token.ToString('X')): out of bounds for the 16-entry bank table (would read OOB in SMM). Use a bank index 0..15 or special 0x8000..0x8003."
+    }
+    if ($Token -gt 0x8003) {
+        throw "Refusing token write Input1=0x$($Token.ToString('X')): above special-token range 0x8000..0x8003 (generic handler semantics unverified)."
+    }
+}
+
 function Set-DellToken {
     param([Parameter(Mandatory)][uint32]$Token, [Nullable[uint32]]$Value = $null, [uint16]$Selector = 0)
+    Assert-SafeTokenWrite -Token $Token -Selector $Selector
     if ($null -eq $Value) {
         if (-not $script:DellTokenCache.ContainsKey($Token)) {
             if ($null -eq (Get-DellToken -Token $Token -Selector $Selector)) { return $false }
@@ -134,6 +154,10 @@ function Test-DellSmiAvailable {
 
 function Set-DellFanPercent {
     param([Parameter(Mandatory)][int]$Percent)
+    # NOTE: libsmbios fan token IDs (0x02FD/0x0332-0x0335/0x0405) are NOT
+    # supported by the Vostro 1550 BIOS A06 token service (proven by RE +
+    # live reads returning -1). Assert-SafeTokenWrite will refuse them.
+    # Kept for BIOSes that do implement libsmbios fan tokens.
     $nearest = $script:FanPercentToToken.Keys | Sort-Object { [math]::Abs($_ - $Percent) } | Select-Object -First 1
     $token = $script:FanPercentToToken[$nearest]
     if (-not (Set-DellToken -Token $script:FanTokenOverrideEnable)) { return $false }
