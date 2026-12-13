@@ -1,0 +1,15 @@
+baseline tach=102 temp=82
+ABOUT TO CALL disable EAX=0x34A3
+disable -> EAX=0
+after-disable: tach=[102,102] temp=80
+2E txn state=1 saw55FA=True saw55_2E=True
+state=1: tach=[163,163,163,163] temp=81
+2E txn state=2 saw55FA=True saw55_2E=True
+state=2: tach=[102,102,82,69] temp=64
+2E txn state=0 saw55FA=True saw55_2E=True
+state=0: tach=[255,255,255,255] temp=66
+ABOUT TO CALL enable EAX=0x35A3 (restore)
+enable -> EAX=0
+after-restore: tach=[255,102,102] temp=69
+final tach=102 temp=69
+DONE

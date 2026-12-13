@@ -127,7 +127,9 @@ powershell -ExecutionPolicy Bypass -File app\dell-token-probe.ps1
 If the tokens read back, the tray app (`Backend: auto`, the default) uses
 them automatically: the 0-100 slider snaps to the nearest BIOS fan level,
 "Auto" restores BIOS control, and the 85 °C guard still applies. The EC
-register backend remains as a fallback. Full analysis: `docs/research.md`.
+register backend remains as a fallback. Full analysis: `docs/research.md`
+and the consolidated `docs/EC-DISCOVERY.md` (EC identification, MMIO/mailbox
+protocol, SMM dispatch, thermal tables, artifact index).
 
 > **Result for BIOS A06 (verified by static RE of the SMM module):** token
 > reads work with selector 0, but this BIOS implements **no libsmbios fan

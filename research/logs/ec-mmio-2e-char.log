@@ -1,0 +1,14 @@
+baseline tach=109 temp=72
+--- A: state2 WITHOUT disable (auto still on) ---
+state2-nodisable: tach=[102,102,102,102,102,102] temp=62
+--- B: disable, then state3 ---
+disable -> EAX=0
+state3: tach=[197,197,197,197,197] temp=77
+--- C: state1 persistence (20 s) ---
+state1-immediate: tach=[163,163,-1,163] temp=80
+state1-after20s: tach=[163,163,163] temp=79
+ABOUT TO CALL enable EAX=0x35A3 (restore)
+enable -> EAX=0
+after-restore: tach=[163,102,102] temp=83
+final tach=102 temp=83
+DONE

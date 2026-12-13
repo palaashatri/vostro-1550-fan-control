@@ -1,0 +1,14 @@
+baseline: temp=70C tach=109/118 AE=21
+ABOUT TO WRITE idx 13 = 0 (orig 4)
+write result: O1=0 O2=0 O3=0 O4=5
+t+1: temp=65C tach=109/110 AE=18
+t+2: temp=63C tach=109/109 AE=17
+t+3: temp=62C tach=122/109 AE=19
+t+4: temp=62C tach=122/113 AE=18
+t+5: temp=62C tach=122/119 AE=18
+t+6: temp=62C tach=122/125 AE=21
+ABOUT TO RESTORE idx 13 = 4
+restore result: O1=0 O2=4 O3=0 O4=5
+after restore: temp=62C tach=122/122 AE=17
+readback: O1=0 O2=4
+DONE
