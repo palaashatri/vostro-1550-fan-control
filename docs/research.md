@@ -182,9 +182,21 @@ Findings:
   0 (15→0), 2 (0→2), 8 (0→128) all applied and restored cleanly with
   tach pinned at 122/122 throughout. **Conclusion: no token in this
   BIOS's token service controls the fan.** The 16 bank tokens are Setup
-  bitfields; libsmbios fan tokens are unimplemented. Remaining path:
-  EC register hunt via a true idle cold/hot capture (machine untouched
-  during capture), then guarded probes of any new candidate registers.
+  bitfields; libsmbios fan tokens are unimplemented.
+- **EC cold/hot hunt (unattended capture, machine untouched):** clean
+  fan-state contrast achieved (tach 102 hot vs 140 cold). Registers
+  differing beyond known temp/tach/AE: `0x7E` (0/0/64 across three dumps),
+  `0x8B` (3/1/6), `0xC0`/`0xC3`/`0xCC`/`0xE5` (each mirrors the then-current
+  CPU temp in exactly one dump — event snapshots), `0x4D`/`0x9F` one-offs,
+  `0xA0` (slow thermal). Guarded write-probes: `0x7E` (write 0x40) and
+  `0x8B` (write 0) are both immediately overwritten by firmware and do not
+  affect tach — `0x8B` is a free-running counter. **Conclusion: EC RAM
+  exposes no writable fan setpoint or mode register on this machine.**
+  All candidates are firmware-owned mirrors/counters/snapshots.
+- Last unexplored surface: the SX11 buffer-mailbox SMI service
+  (byte commands `0x7B`/`0x7C`/`0x79`/`0x7D`, subcommands seen in DSDT:
+  `0x04`, `0x06`, `0x0A`, `0x12`, `0x19`, `0x1C`). Its handler module and
+  subcommand semantics (any EC-write subcommand?) remain unexamined.
 
 ### Freeze incident (token write test, 2026-12-13)
 
