@@ -49,7 +49,7 @@ release:
   release:
     tag_name: "$CI_COMMIT_TAG"
     name: "EC Fan Control $CI_COMMIT_TAG"
-    description: "See CHANGELOG.md in the repository."
+    description: "See docs/CHANGELOG.md in the repository."
     assets:
       links:
         - name: "Installer package (zip)"
